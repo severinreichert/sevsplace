@@ -31,20 +31,20 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
 
     /* Referenztabelle für die Oberfläche: [Opcode, Mnemonic, Wirkung] */
     var ISA = [
-      ['0000xxyy', 'add Rx, Ry', 'Rx + Ry → Rx'],
-      ['0001xxyy', 'sub Rx, Ry', 'Rx − Ry → Rx'],
-      ['0010xxyy', 'nand Rx, Ry', 'Rx NAND Ry → Rx'],
-      ['001100xx', 'inc Rx', 'Rx + 1 → Rx'],
-      ['001101xx', 'dec Rx', 'Rx − 1 → Rx'],
-      ['001110xx', 'shl Rx', 'Rx um 1 Bit nach links schieben → Rx'],
-      ['001111xx', 'shr Rx', 'Rx um 1 Bit nach rechts schieben → Rx'],
-      ['010000xx', 'neg Rx', 'Zweierkomplement: −Rx → Rx'],
-      ['010001xx', 'movs Rx', 'Rx → Rx (setzt die Flags neu)'],
-      ['010010nn', 'NOP', 'Keine Operation (nn ohne Bedeutung)'],
-      ['010011nn', 'HALT', 'Programm beenden (nn ohne Bedeutung)'],
-      ['0101aaaa', 'jmp addr', 'Springe zu Adresse aaaa'],
-      ['0110aaaa', 'jmp_n addr', 'Springe zu Adresse aaaa, wenn Flag N gesetzt ist'],
-      ['0111aaaa', 'jmp_o addr', 'Springe zu Adresse aaaa, wenn Flag O gesetzt ist'],
+      ['000000nn', 'NOP', 'Keine Operation (nn ohne Bedeutung)'],
+      ['000001nn', 'HALT', 'Programm beenden (nn ohne Bedeutung)'],
+      ['000010xx', 'neg Rx', 'Zweierkomplement: −Rx → Rx'],
+      ['000011xx', 'movs Rx', 'Rx → Rx (setzt die Flags neu)'],
+      ['0001aaaa', 'jmp addr', 'Springe zu Adresse aaaa'],
+      ['0010aaaa', 'jmp_n addr', 'Springe zu Adresse aaaa, wenn Flag N gesetzt ist'],
+      ['0011aaaa', 'jmp_o addr', 'Springe zu Adresse aaaa, wenn Flag O gesetzt ist'],
+      ['0100xxyy', 'add Rx, Ry', 'Rx + Ry → Rx'],
+      ['0101xxyy', 'sub Rx, Ry', 'Rx − Ry → Rx'],
+      ['0110xxyy', 'nand Rx, Ry', 'Rx NAND Ry → Rx'],
+      ['011100xx', 'inc Rx', 'Rx + 1 → Rx'],
+      ['011101xx', 'dec Rx', 'Rx − 1 → Rx'],
+      ['011110xx', 'shl Rx', 'Rx um 1 Bit nach links schieben → Rx'],
+      ['011111xx', 'shr Rx', 'Rx um 1 Bit nach rechts schieben → Rx'],
       ['10xxaaaa', 'ldr Rx, addr', 'RAM[aaaa] → Rx'],
       ['11xxaaaa', 'str Rx, addr', 'Rx → RAM[aaaa]']
     ];
@@ -62,20 +62,20 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
       if (top2 >= 2) {
         d.name = top2 === 2 ? 'ldr' : 'str';
         d.kind = 'ra'; d.x = (b >> 4) & 3; d.a = b & 15; d.opBits = bits(top2, 2);
-      } else if (top2 === 0) {
-        if (n4 < 3) {
-          d.name = ['add', 'sub', 'nand'][n4];
+      } else if (top2 === 1) {
+        if (n4 < 7) {
+          d.name = ['add', 'sub', 'nand'][n4 - 4];
           d.kind = 'rr'; d.x = (b >> 2) & 3; d.y = b & 3; d.opBits = bits(n4, 4);
         } else {
           d.name = ['inc', 'dec', 'shl', 'shr'][s2];
           d.kind = 'r'; d.x = b & 3; d.opBits = bits(b >> 2, 6);
         }
       } else {
-        if (n4 === 4) {
-          d.name = ['neg', 'movs', 'nop', 'halt'][s2];
-          d.kind = s2 < 2 ? 'r' : 'none'; d.x = b & 3; d.opBits = bits(b >> 2, 6);
+        if (n4 === 0) {
+          d.name = ['nop', 'halt', 'neg', 'movs'][s2];
+          d.kind = s2 < 2 ? 'none' : 'r'; d.x = b & 3; d.opBits = bits(b >> 2, 6);
         } else {
-          d.name = ['jmp', 'jmp_n', 'jmp_o'][n4 - 5];
+          d.name = ['jmp', 'jmp_n', 'jmp_o'][n4 - 1];
           d.kind = 'addr'; d.a = b & 15; d.opBits = bits(n4, 4);
         }
       }
@@ -110,20 +110,20 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
     function encode(name, x, y, a) {
       x = x || 0; y = y || 0; a = a || 0;
       switch (name) {
-        case 'add': return (x << 2) | y;
-        case 'sub': return 0x10 | (x << 2) | y;
-        case 'nand': return 0x20 | (x << 2) | y;
-        case 'inc': return 0x30 | x;
-        case 'dec': return 0x34 | x;
-        case 'shl': return 0x38 | x;
-        case 'shr': return 0x3C | x;
-        case 'neg': return 0x40 | x;
-        case 'movs': return 0x44 | x;
-        case 'nop': return 0x48;
-        case 'halt': return 0x4C;
-        case 'jmp': return 0x50 | a;
-        case 'jmp_n': return 0x60 | a;
-        case 'jmp_o': return 0x70 | a;
+        case 'nop': return 0x00;
+        case 'halt': return 0x04;
+        case 'neg': return 0x08 | x;
+        case 'movs': return 0x0C | x;
+        case 'jmp': return 0x10 | a;
+        case 'jmp_n': return 0x20 | a;
+        case 'jmp_o': return 0x30 | a;
+        case 'add': return 0x40 | (x << 2) | y;
+        case 'sub': return 0x50 | (x << 2) | y;
+        case 'nand': return 0x60 | (x << 2) | y;
+        case 'inc': return 0x70 | x;
+        case 'dec': return 0x74 | x;
+        case 'shl': return 0x78 | x;
+        case 'shr': return 0x7C | x;
         case 'ldr': return 0x80 | (x << 4) | a;
         case 'str': return 0xC0 | (x << 4) | a;
       }

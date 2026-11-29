@@ -1,6 +1,6 @@
 # CPU-Visualisierung – Übergabedokumentation
 
-Stand: 26.11.2026 · Repository: `severinreichert/sevsplace` · Ordner: `apps/cpu-visualizer/`
+Stand: 29.11.2026 · Repository: `severinreichert/sevsplace` · Ordner: `apps/cpu-visualizer/`
 Live-Adresse: `https://severinreichert.github.io/sevsplace/apps/cpu-visualizer/`
 
 Dieses Dokument erklärt die Anwendung so, dass eine Person ohne Vorwissen sie betreiben, verstehen und weiterentwickeln kann. Es enthält eine vollständige Liste aller Funktionen und Datenstrukturen mit ihren Abhängigkeiten (Abschnitte 7 und 8). Die Abhängigkeitsangaben in Abschnitt 8 wurden aus dem Quelltext abgeleitet und von Hand nachgeprüft; sie stimmen mit dem Stand der Datei `cpu-visualizer.js` zum oben genannten Datum überein.
@@ -185,6 +185,7 @@ sevsplace/
       ├─ cpu-visualizer.js         gesamte Logik (Kern, Assembler, Oberfläche)
       ├─ cpu-visualizer.css        gesamtes Aussehen
       ├─ app.js                    liest URL-Parameter, startet die Anwendung
+      ├─ Instruction_Set.xlsx      Befehlssatz-Vorgabe (Referenz für die Bitmuster, wird nicht geladen)
       ├─ README.md                 Kurzanleitung
       └─ DOKUMENTATION.md          dieses Dokument
 ```
@@ -196,6 +197,7 @@ sevsplace/
 | `cpu-visualizer.js` | Definiert `H5P.CPUVisualizer` samt `.Core` | `H5P.jQuery`, `H5P.EventDispatcher` (aus dem Shim oder von H5P) |
 | `cpu-visualizer.css` | Alle Regeln, begrenzt auf `.h5p-cpu-visualizer` | – |
 | `app.js` | Wertet `window.location.search` aus, erzeugt und hängt die Anwendung ein | `H5P.CPUVisualizer`, `H5P.jQuery` |
+| `Instruction_Set.xlsx` | Befehlssatz des Auftraggebers: Opcode, Mnemonic, Beschreibung. Die Anwendung liest sie nicht; Änderungen daran müssen von Hand in `decode`, `encode` und `ISA` übernommen werden (11.1) | – |
 
 **Ladereihenfolge in `index.html` (wichtig):** `cpu-visualizer.css` → `h5p-shim.js` → `cpu-visualizer.js` → `app.js`. Der Shim muss vor `cpu-visualizer.js` stehen, weil diese Datei `H5P.jQuery` und `H5P.EventDispatcher` schon beim Laden einliest. `app.js` muss zuletzt kommen, weil es die fertige Klasse braucht.
 
@@ -287,24 +289,26 @@ Programm und Daten liegen im selben Speicher (Von-Neumann-Prinzip). Der Prozesso
 
 ### 5.2 Befehlssatz
 
-Jeder Befehl ist ein Byte. `xx`/`yy` wählen ein Register (`00` = R0 … `11` = R3), `aaaa` ist eine Speicheradresse, `nn` hat keine Bedeutung. **Alle 256 Bitmuster sind belegt.**
+Jeder Befehl ist ein Byte. `xx`/`yy` wählen ein Register (`00` = R0 … `11` = R3), `aaaa` ist eine Speicheradresse, `nn` hat keine Bedeutung. **Alle 256 Bitmuster sind belegt, jedes genau einmal.** Die Tabelle entspricht der Datei `Instruction_Set.xlsx` (liegt im Repository neben der Anwendung); die Dekodierung aller 256 Bytes wurde zuletzt am 29.11.2026 gegen diese Datei geprüft (Stand der Excel-Datei: Commit „Create Instruction_Set.xlsx“ vom 27.11.2026).
+
+Grobe Ordnung nach den obersten Bits: `00…` NOP, HALT, neg, movs und Sprünge · `01…` Rechenbefehle (add, sub, nand, inc, dec, shl, shr) · `10…` ldr · `11…` str. Das Byte `00000000` ist ein `NOP`: leere Speicherzellen werden als NOP gelesen und ausgeführt.
 
 | Opcode | Mnemonic | Art (`kind`) | Wirkung | Flags |
 |---|---|---|---|---|
-| `0000xxyy` | `add Rx, Ry` | `rr` | Rx + Ry → Rx | N, O |
-| `0001xxyy` | `sub Rx, Ry` | `rr` | Rx − Ry → Rx | N, O |
-| `0010xxyy` | `nand Rx, Ry` | `rr` | Rx NAND Ry → Rx | N, O (O immer 0) |
-| `001100xx` | `inc Rx` | `r` | Rx + 1 → Rx | N, O |
-| `001101xx` | `dec Rx` | `r` | Rx − 1 → Rx | N, O |
-| `001110xx` | `shl Rx` | `r` | Rx um 1 Bit nach links schieben | N, O |
-| `001111xx` | `shr Rx` | `r` | Rx um 1 Bit nach rechts schieben | N, O (O immer 0) |
-| `010000xx` | `neg Rx` | `r` | Zweierkomplement: −Rx → Rx | N, O |
-| `010001xx` | `movs Rx` | `r` | Rx → Rx, setzt die Flags neu | N, O (O immer 0) |
-| `010010nn` | `NOP` | `none` | Keine Operation | – |
-| `010011nn` | `HALT` | `none` | Prozessor hält an | – |
-| `0101aaaa` | `jmp addr` | `addr` | PC ← aaaa | – |
-| `0110aaaa` | `jmp_n addr` | `addr` | PC ← aaaa, wenn N gesetzt | – |
-| `0111aaaa` | `jmp_o addr` | `addr` | PC ← aaaa, wenn O gesetzt | – |
+| `000000nn` | `NOP` | `none` | Keine Operation | – |
+| `000001nn` | `HALT` | `none` | Prozessor hält an | – |
+| `000010xx` | `neg Rx` | `r` | Zweierkomplement: −Rx → Rx | N, O |
+| `000011xx` | `movs Rx` | `r` | Rx → Rx, setzt die Flags neu | N, O (O immer 0) |
+| `0001aaaa` | `jmp addr` | `addr` | PC ← aaaa | – |
+| `0010aaaa` | `jmp_n addr` | `addr` | PC ← aaaa, wenn N gesetzt | – |
+| `0011aaaa` | `jmp_o addr` | `addr` | PC ← aaaa, wenn O gesetzt | – |
+| `0100xxyy` | `add Rx, Ry` | `rr` | Rx + Ry → Rx | N, O |
+| `0101xxyy` | `sub Rx, Ry` | `rr` | Rx − Ry → Rx | N, O |
+| `0110xxyy` | `nand Rx, Ry` | `rr` | Rx NAND Ry → Rx | N, O (O immer 0) |
+| `011100xx` | `inc Rx` | `r` | Rx + 1 → Rx | N, O |
+| `011101xx` | `dec Rx` | `r` | Rx − 1 → Rx | N, O |
+| `011110xx` | `shl Rx` | `r` | Rx um 1 Bit nach links schieben | N, O |
+| `011111xx` | `shr Rx` | `r` | Rx um 1 Bit nach rechts schieben | N, O (O immer 0) |
 | `10xxaaaa` | `ldr Rx, addr` | `ra` | RAM[aaaa] → Rx | – |
 | `11xxaaaa` | `str Rx, addr` | `ra` | Rx → RAM[aaaa] | – |
 
@@ -363,8 +367,8 @@ Einige Punkte waren im Auftrag nicht festgelegt und wurden bei der Entwicklung s
 4. **Nur ALU-Befehle ändern Flags.** `movs` setzt N neu und löscht O.
 5. **Der Programmzähler läuft modulo 16:** Nach Adresse 15 folgt 0.
 6. **`NOP` und `HALT` ignorieren die Bits `nn`.**
-7. **Tippfehler in `Instruction_Set.xlsx`:** Bei den Zwei-Register-Befehlen steht „yy is index of Rx“. Gelesen wurde das als „Ry“.
-8. **Nach dem Zurücksetzen** ist das IR 0 (`0000 0000`), der Decoder zeigt „–“, bis zum ersten Dekodieren steht dort „Noch kein Befehl dekodiert“.
+7. **Unstimmigkeiten in `Instruction_Set.xlsx`:** (a) Bei den Zwei-Register-Befehlen steht „yy is index of Rx“. Gelesen wurde das als „Ry“. (b) Bei `neg` und `movs` steht im Muster `000010nn` bzw. `000011nn`, die Beschreibung nennt aber „xx is index of Rx“. Gelesen wurde das als `xx` (Registerauswahl in den unteren zwei Bits); mit `nn` hätten die Befehle keinen Operanden. (c) NOP und HALT stehen in der Excel-Datei als je vier Einzelzeilen (`00000000`–`00000011`, `00000100`–`00000111`); in der Anwendung sind das `000000nn` und `000001nn`. (d) Die Mnemonic-Spalte schreibt Adressen mit `#` (`jmp #addr`); der Assembler der Anwendung schreibt sie ohne `#` (Abschnitt 6.1).
+8. **Nach dem Zurücksetzen** ist das IR 0 (`0000 0000`, ein NOP), der Decoder zeigt „–“, bis zum ersten Dekodieren steht dort „Noch kein Befehl dekodiert“.
 
 ---
 
@@ -471,7 +475,7 @@ Erzeugt von `decode`, verwendet von `CPU.fetchOps` (Decode-Schritt, Ergebnis lan
 | `opBits` | Text | Die Opcode-Bits als Binärtext (2, 4 oder 6 Stellen je nach Befehl) |
 | `label` | Text | Anzeigename (`NOP`/`HALT` groß, sonst klein) |
 | `text` | Text | Assembler-Schreibweise, z. B. `ldr R0, 13`, `jmp_n 5`, `HALT` |
-| `explain` | Text | Erklärung der Bitfelder, z. B. „Opcode 0000 = add, x = 01 → R1, y = 10 → R2“ |
+| `explain` | Text | Erklärung der Bitfelder, z. B. „Opcode 0100 = add, x = 01 → R1, y = 10 → R2“ |
 
 ### 7.3 Strukturen des Assemblers
 
@@ -652,7 +656,7 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 **Ruft auf:** `bits`, `displayName`  
 **Wird aufgerufen von:** `disassemble`, `CPU.fetchOps`, `C.render`
 
-**Hinweise:** Jedes der 256 möglichen Bytes ergibt einen gültigen Befehl. Bei `NOP` und `HALT` stehen in `x` die bedeutungslosen Bits `nn`. Die Entscheidung läuft über die obersten Bits: `10`/`11` → `ldr`/`str`; `00` → `add`/`sub`/`nand` oder (Bits 7–4 = `0011`) `inc`/`dec`/`shl`/`shr`; `01` → (Bits 7–4 = `0100`) `neg`/`movs`/`NOP`/`HALT` oder `jmp`/`jmp_n`/`jmp_o`.
+**Hinweise:** Jedes der 256 möglichen Bytes ergibt einen gültigen Befehl. Bei `NOP` und `HALT` stehen in `x` die bedeutungslosen Bits `nn`. Die Entscheidung läuft über die obersten Bits: `10`/`11` → `ldr`/`str`; `01` → (Bits 7–4 = `0100`, `0101`, `0110`) `add`/`sub`/`nand` oder (Bits 7–4 = `0111`) `inc`/`dec`/`shl`/`shr`; `00` → (Bits 7–4 = `0000`) `NOP`/`HALT`/`neg`/`movs` oder (Bits 7–4 = `0001`, `0010`, `0011`) `jmp`/`jmp_n`/`jmp_o`. Das Byte `00000000` ergibt `NOP`, leerer Speicher besteht also aus NOPs.
 
 #### `encode(name, x, y, a)`
 
@@ -1433,13 +1437,14 @@ Alle CSS-Klassen der Anwendung (alle mit Präfix `cpuv-`) und die Funktion, die 
 
 ### 11.1 Befehlssatz ändern
 
-Der Befehlssatz belegt **alle 256 Bitmuster**. Ein zusätzlicher Befehl muss ein bestehendes Muster ersetzen (z. B. die bedeutungslosen `nn`-Bits von `NOP`/`HALT` nutzen) oder die Befehlsbreite ändern. Stellen, die zu ändern sind:
+Die Quelle ist `Instruction_Set.xlsx`. Der Befehlssatz belegt **alle 256 Bitmuster**. Ein zusätzlicher Befehl muss ein bestehendes Muster ersetzen (z. B. die bedeutungslosen `nn`-Bits von `NOP`/`HALT` nutzen) oder die Befehlsbreite ändern. **Reine Umkodierungen** (gleiche Befehle, andere Bitmuster, wie bei der Excel-Fassung vom 27.11.2026) betreffen nur `decode`, `encode` und `ISA`. Stellen, die zu ändern sind:
 
 1. `decode` und `encode` (Bitmuster),
 2. `MNEMONICS` (Operandenform) und gegebenenfalls `ALIAS`,
 3. bei ALU-Befehlen `alu` und `ALU_LABEL`, sonst die Fabriken in `CPU.execOps`,
 4. `ISA` (Referenztabelle) und die Beschreibung der Flags in `buildReference`,
-5. diese Dokumentation (5.2 bis 5.4).
+5. diese Dokumentation (5.2 bis 5.4) und die Beispielbytes in Tests,
+6. danach alle 256 Bytes gegen die Excel-Datei prüfen (siehe Abschnitt 12).
 
 ### 11.2 Flag-Regeln ändern
 
@@ -1476,7 +1481,7 @@ Alle sichtbaren Texte stehen im JavaScript: Beschriftungen in `build`, `buildAss
 
 ## 12. Tests und Qualitätssicherung
 
-Die bei der Entwicklung benutzten automatischen Tests (rund 1 200 Prüfungen) liegen **nicht im Repository**. Sie deckten ab: alle 256 Bytes (`decode`/`encode`), ALU-Randfälle, Assembler (Kommentare, Zahlenformate, Labels, alle Fehlerfälle, Hin- und Rückübersetzung mit 300 Zufallsspeichern), Programmläufe, Aufbau der Oberfläche und Bedienung im echten Browser bei 390 bis 1100 px Breite. Die Tests können auf Wunsch nachgeliefert werden.
+Die bei der Entwicklung benutzten automatischen Tests (rund 1 200 Prüfungen) liegen **nicht im Repository**. Sie deckten ab: alle 256 Bytes (`decode`/`encode`), ALU-Randfälle, Assembler (Kommentare, Zahlenformate, Labels, alle Fehlerfälle, Hin- und Rückübersetzung mit 300 Zufallsspeichern), Programmläufe, Aufbau der Oberfläche und Bedienung im echten Browser bei 390 bis 1100 px Breite. Zusätzlich wurde die Dekodierung aller 256 Bytes gegen `Instruction_Set.xlsx` geprüft (die Excel-Datei ist dabei die Referenz, nicht der Code). Die Tests können auf Wunsch nachgeliefert werden.
 
 ### 12.1 Kern ohne Browser prüfen
 
