@@ -32,6 +32,11 @@
   background: var(--bg); border: 2px solid var(--edge); border-radius: 8px; padding: 10px 12px;
 }
 .h5p-cpu-visualizer .cpuv-block-title { font-size: .95rem; margin-bottom: 8px; }
+/* Kopfzeile eines Blocks: Titel links, eigenes Zahlenformat rechts */
+.h5p-cpu-visualizer .cpuv-block-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-bottom: 8px; }
+.h5p-cpu-visualizer .cpuv-block-head .cpuv-block-title { margin-bottom: 0; }
+.h5p-cpu-visualizer .cpuv-fmt { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; color: var(--muted); }
+.h5p-cpu-visualizer .cpuv-fmt select { font-size: .85rem; padding: 2px 4px; max-width: 100%; }
 .h5p-cpu-visualizer .cpuv-frame { background: var(--surface); border: 2px solid var(--ink); border-radius: 8px; padding: 10px 12px; }
 .h5p-cpu-visualizer .cpuv-title { font-size: 1.05rem; margin-bottom: 8px; }
 
@@ -102,7 +107,7 @@
   background: var(--sub); border: 1px solid var(--edge); border-radius: 5px; padding: 5px 8px;
   transition: background .15s, outline-color .15s;
 }
-.h5p-cpu-visualizer .cpuv-lab { font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.h5p-cpu-visualizer .cpuv-lab { font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; hyphens: auto; }
 .h5p-cpu-visualizer .cpuv-sub { font-size: .78rem; color: var(--muted); line-height: 1.25; }
 .h5p-cpu-visualizer .cpuv-val { font-family: var(--mono); font-size: 1.1rem; font-weight: 650; letter-spacing: .02em; overflow-wrap: anywhere; }
 .h5p-cpu-visualizer .cpuv-grid-regs .cpuv-val { font-size: 1rem; }
@@ -170,7 +175,7 @@
 /* ---------- Arbeitsspeicher ---------- */
 .h5p-cpu-visualizer .cpuv-ram-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-bottom: 8px; }
 .h5p-cpu-visualizer .cpuv-ram-head .cpuv-title { margin-bottom: 0; }
-.h5p-cpu-visualizer .cpuv-ram-btns { display: flex; gap: 8px; flex-wrap: wrap; padding-bottom: 3px; }
+.h5p-cpu-visualizer .cpuv-ram-tools { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding-bottom: 3px; }
 .h5p-cpu-visualizer .cpuv-row {
   display: grid; grid-template-columns: 3.2rem 12ch minmax(0, 1fr) auto; align-items: center; gap: 8px;
   padding: 2px 6px; border-radius: 4px; transition: background .15s;
@@ -221,8 +226,8 @@
   .h5p-cpu-visualizer .cpuv-bus { display: none; }
 }
 /* Register: vier nebeneinander, bei schmalem Prozessor-Block zwei mal zwei */
-@container cpuv (max-width: 456px) {
-  .cpuv-grid-regs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container cpuv (max-width: 500px) {
+  .h5p-cpu-visualizer .cpuv-grid-regs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .h5p-cpu-visualizer * { transition: none !important; }

@@ -17,27 +17,27 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
     var ALU_LABEL = {
       add: 'A + B', sub: 'A − B', nand: 'A NAND B',
       inc: 'A + 1', dec: 'A − 1', shl: 'A << 1', shr: 'A >> 1',
-      neg: '−A', movs: 'A'
+      neg: '−A', not: 'NOT A'
     };
 
     var MNEMONICS = {
-      add: 'rr', sub: 'rr', nand: 'rr',
-      inc: 'r', dec: 'r', shl: 'r', shr: 'r', neg: 'r', movs: 'r',
+      add: 'rr', sub: 'rr', nand: 'rr', mov: 'rr',
+      inc: 'r', dec: 'r', shl: 'r', shr: 'r', neg: 'r', not: 'r',
       nop: 'none', halt: 'none',
-      jmp: 'addr', jmp_n: 'addr', jmp_o: 'addr',
+      jmp: 'addr', jmp_n: 'addr',
       ldr: 'ra', str: 'ra'
     };
-    var ALIAS = { jmpn: 'jmp_n', jmpo: 'jmp_o' };
+    var ALIAS = { jmpn: 'jmp_n' };
 
     /* Referenztabelle für die Oberfläche: [Opcode, Mnemonic, Wirkung] */
     var ISA = [
       ['000000nn', 'NOP', 'Keine Operation (nn ohne Bedeutung)'],
       ['000001nn', 'HALT', 'Programm beenden (nn ohne Bedeutung)'],
       ['000010xx', 'neg Rx', 'Zweierkomplement: −Rx → Rx'],
-      ['000011xx', 'movs Rx', 'Rx → Rx (setzt die Flags neu)'],
-      ['0001aaaa', 'jmp addr', 'Springe zu Adresse aaaa'],
-      ['0010aaaa', 'jmp_n addr', 'Springe zu Adresse aaaa, wenn Flag N gesetzt ist'],
-      ['0011aaaa', 'jmp_o addr', 'Springe zu Adresse aaaa, wenn Flag O gesetzt ist'],
+      ['000011xx', 'not Rx', 'Logische Negation: alle Bits von Rx umkehren → Rx'],
+      ['0001xxyy', 'mov Rx, Ry', 'Wert von Rx nach Ry kopieren (Rx bleibt unverändert, Flags unverändert)'],
+      ['0010aaaa', 'jmp addr', 'Springe zu Adresse aaaa'],
+      ['0011aaaa', 'jmp_n addr', 'Springe zu Adresse aaaa, wenn Flag N gesetzt ist'],
       ['0100xxyy', 'add Rx, Ry', 'Rx + Ry → Rx'],
       ['0101xxyy', 'sub Rx, Ry', 'Rx − Ry → Rx'],
       ['0110xxyy', 'nand Rx, Ry', 'Rx NAND Ry → Rx'],
@@ -72,10 +72,14 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
         }
       } else {
         if (n4 === 0) {
-          d.name = ['nop', 'halt', 'neg', 'movs'][s2];
+          d.name = ['nop', 'halt', 'neg', 'not'][s2];
           d.kind = s2 < 2 ? 'none' : 'r'; d.x = b & 3; d.opBits = bits(b >> 2, 6);
+        } else if (n4 === 1) {
+          // mov Rx, Ry: x = Quelle, y = Ziel
+          d.name = 'mov';
+          d.kind = 'rr'; d.x = (b >> 2) & 3; d.y = b & 3; d.opBits = bits(n4, 4);
         } else {
-          d.name = ['jmp', 'jmp_n', 'jmp_o'][n4 - 1];
+          d.name = ['jmp', 'jmp_n'][n4 - 2];
           d.kind = 'addr'; d.a = b & 15; d.opBits = bits(n4, 4);
         }
       }
@@ -113,10 +117,10 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
         case 'nop': return 0x00;
         case 'halt': return 0x04;
         case 'neg': return 0x08 | x;
-        case 'movs': return 0x0C | x;
-        case 'jmp': return 0x10 | a;
-        case 'jmp_n': return 0x20 | a;
-        case 'jmp_o': return 0x30 | a;
+        case 'not': return 0x0C | x;
+        case 'mov': return 0x10 | (x << 2) | y;
+        case 'jmp': return 0x20 | a;
+        case 'jmp_n': return 0x30 | a;
         case 'add': return 0x40 | (x << 2) | y;
         case 'sub': return 0x50 | (x << 2) | y;
         case 'nand': return 0x60 | (x << 2) | y;
@@ -144,7 +148,8 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
         case 'shl': res = (a << 1) & 255; o = ((a ^ res) & 0x80) !== 0; break;
         case 'shr': res = a >>> 1; break;
         case 'neg': res = (-a) & 255; o = a === 0x80; break;
-        default: res = a; // movs
+        case 'not': res = (~a) & 255; break;
+        default: res = a; // unbekannte Operation: A unverändert
       }
       return { res: res, n: (res & 0x80) !== 0, o: o };
     }
@@ -184,7 +189,7 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
         if (end < 0) { end = src.length; }
         if (c === '#') {
           var rest = src.slice(i + 1, end), code = texts[line - 1].trim();
-          if (/^\d/.test(rest) && /(,|\b(jmp|jmp_n|jmp_o|jmpn|jmpo)|\.(org|byte|db))$/i.test(code)) {
+          if (/^\d/.test(rest) && /(,|\b(jmp|jmp_n|jmpn)|\.(org|byte|db))$/i.test(code)) {
             hashNumber.push(line);   // altes "#13": Zahl trotzdem weiterlesen, damit keine Folgefehler entstehen
             i++;
             continue;
@@ -347,10 +352,9 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
     function CPU() {
       this.mem = [];
       for (var i = 0; i < MEM_SIZE; i++) { this.mem.push(0); }
-      this.fmt = {
-        f8: function (v) { return bits(v, 8); },
-        f4: function (v) { return bits(v, 4); }
-      };
+      // Formatierer je Block (control, regs, alu, ram); Standard: Binär. Die Oberfläche ersetzt sie.
+      function plain() { return { f8: function (v) { return bits(v, 8); }, f4: function (v) { return bits(v, 4); } }; }
+      this.fmt = { control: plain(), regs: plain(), alu: plain(), ram: plain() };
       this.reset();
     }
 
@@ -367,8 +371,8 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
       this.instrs = 0;
     };
 
-    CPU.prototype.f8 = function (v) { return this.fmt.f8(v); };
-    CPU.prototype.f4 = function (v) { return this.fmt.f4(v); };
+    CPU.prototype.f8 = function (block, v) { return this.fmt[block].f8(v); };
+    CPU.prototype.f4 = function (block, v) { return this.fmt[block].f4(v); };
 
     /* Liefert den nächsten Mikroschritt (oder null, wenn gehalten).
        op = { phase, text, moves[{from,to,label}], read, write, pulse[], commit(), last } */
@@ -396,8 +400,8 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
           var pc = this.pc;
           return {
             phase: 'fetch',
-            text: 'Fetch 1/3: Der Programmzähler (PC = ' + this.f4(pc) + ') wird ins Adressregister (AR) kopiert.',
-            moves: [{ from: 'pc', to: 'ar', label: this.f4(pc) }],
+            text: 'Fetch 1/3: Der Programmzähler (PC = ' + this.f4('control', pc) + ') wird ins Adressregister (AR) kopiert.',
+            moves: [{ from: 'pc', to: 'ar', label: this.f4('control', pc) }],
             apply: function () { self.ar = pc; }
           };
         },
@@ -405,9 +409,9 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
           var ar = this.ar, v = this.mem[ar];
           return {
             phase: 'fetch',
-            text: 'Fetch 2/3: Der RAM liefert den Inhalt von Adresse ' + this.f4(ar) + ' (' + this.f8(v) +
+            text: 'Fetch 2/3: Der RAM liefert den Inhalt von Adresse ' + this.f4('ram', ar) + ' (' + this.f8('ram', v) +
               ') ins Instruktionsregister (IR).',
-            moves: [{ from: 'ram:' + ar, to: 'ir', label: this.f8(v) }],
+            moves: [{ from: 'ram:' + ar, to: 'ir', label: this.f8('ram', v) }],
             read: ar,
             apply: function () { self.ir = v; self.decoded = null; }
           };
@@ -416,7 +420,7 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
           var pc = this.pc, next = (pc + 1) & 15;
           return {
             phase: 'fetch',
-            text: 'Fetch 3/3: Der Programmzähler wird um 1 erhöht (' + this.f4(pc) + ' → ' + this.f4(next) + ').',
+            text: 'Fetch 3/3: Der Programmzähler wird um 1 erhöht (' + this.f4('control', pc) + ' → ' + this.f4('control', next) + ').',
             pulse: ['pc'],
             apply: function () { self.pc = next; }
           };
@@ -425,7 +429,7 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
           var d = decode(this.ir);
           return {
             phase: 'decode',
-            text: 'Decode: Das Steuerwerk liest das Instruktionsregister (' + this.f8(this.ir) + ') und erkennt: ' +
+            text: 'Decode: Das Steuerwerk liest das Instruktionsregister (' + this.f8('control', this.ir) + ') und erkennt: ' +
               d.text + '.',
             pulse: ['dec'],
             last: false,
@@ -445,13 +449,13 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
       function loadAlu(binary) {
         return function () {
           var a = this.regs[x], b = binary ? this.regs[y] : null;
-          var moves = [{ from: 'r' + x, to: 'aluA', label: this.f8(a) }];
+          var moves = [{ from: 'r' + x, to: 'aluA', label: this.f8('regs', a) }];
           var text = 'Execute 1/3: ' + rn(x);
           if (binary) {
-            moves.push({ from: 'r' + y, to: 'aluB', label: this.f8(b) });
-            text += ' und ' + rn(y) + ' werden in die ALU geladen (A = ' + this.f8(a) + ', B = ' + this.f8(b) + ').';
+            moves.push({ from: 'r' + y, to: 'aluB', label: this.f8('regs', b) });
+            text += ' und ' + rn(y) + ' werden in die ALU geladen (A = ' + this.f8('regs', a) + ', B = ' + this.f8('regs', b) + ').';
           } else {
-            text += ' wird in die ALU geladen (A = ' + this.f8(a) + ').';
+            text += ' wird in die ALU geladen (A = ' + this.f8('regs', a) + ').';
           }
           return {
             phase: 'execute', text: text, moves: moves,
@@ -464,7 +468,7 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
           var A = this.alu.a, B = this.alu.b, r = alu(name, A, B);
           return {
             phase: 'execute',
-            text: 'Execute 2/3: Die ALU berechnet ' + ALU_LABEL[name] + ' = ' + this.f8(r.res) +
+            text: 'Execute 2/3: Die ALU berechnet ' + ALU_LABEL[name] + ' = ' + this.f8('alu', r.res) +
               '. Flags: N = ' + (r.n ? 1 : 0) + ', O = ' + (r.o ? 1 : 0) + '.',
             pulse: ['alu', 'flags'],
             apply: function () { self.alu.res = r.res; self.n = r.n; self.o = r.o; }
@@ -476,22 +480,33 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
           var res = this.alu.res;
           return {
             phase: 'execute',
-            text: 'Execute 3/3: Das Ergebnis (' + this.f8(res) + ') wird in ' + rn(x) + ' gespeichert.',
-            moves: [{ from: 'aluR', to: 'r' + x, label: this.f8(res) }],
+            text: 'Execute 3/3: Das Ergebnis (' + this.f8('alu', res) + ') wird in ' + rn(x) + ' gespeichert.',
+            moves: [{ from: 'aluR', to: 'r' + x, label: this.f8('alu', res) }],
             apply: function () { self.regs[x] = res; }
+          };
+        };
+      }
+      function copyReg() {
+        return function () {
+          var v = this.regs[x];
+          return {
+            phase: 'execute',
+            text: 'Execute: Der Inhalt von ' + rn(x) + ' (' + this.f8('regs', v) + ') wird nach ' + rn(y) + ' kopiert. Die Flags bleiben unverändert.',
+            moves: [{ from: 'r' + x, to: 'r' + y, label: this.f8('regs', v) }],
+            apply: function () { self.regs[y] = v; }
           };
         };
       }
       function jump(flag) {
         return function () {
           var a = d.a;
-          var cond = flag ? (flag === 'n' ? this.n : this.o) : true;
+          var cond = flag ? this.n : true;
           if (cond) {
             return {
               phase: 'execute',
               text: 'Execute: ' + (flag ? 'Flag ' + flag.toUpperCase() + ' ist gesetzt – ' : '') +
-                'die Zieladresse aus dem IR (' + this.f4(a) + ') wird in den Programmzähler geschrieben.',
-              moves: [{ from: 'ir', to: 'pc', label: this.f4(a) }],
+                'die Zieladresse aus dem IR (' + this.f4('control', a) + ') wird in den Programmzähler geschrieben.',
+              moves: [{ from: 'ir', to: 'pc', label: this.f4('control', a) }],
               apply: function () { self.pc = a; }
             };
           }
@@ -507,15 +522,15 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
         return function () {
           return {
             phase: 'execute',
-            text: 'Execute 1/2: Die Adresse aus dem IR (' + this.f4(d.a) + ') wird ins Adressregister (AR) geladen.',
-            moves: [{ from: 'ir', to: 'ar', label: this.f4(d.a) }],
+            text: 'Execute 1/2: Die Adresse aus dem IR (' + this.f4('control', d.a) + ') wird ins Adressregister (AR) geladen.',
+            moves: [{ from: 'ir', to: 'ar', label: this.f4('control', d.a) }],
             apply: function () { self.ar = d.a; }
           };
         };
       }
 
       switch (d.kind) {
-        case 'rr': return [loadAlu(true), compute(), writeBack()];
+        case 'rr': return name === 'mov' ? [copyReg()] : [loadAlu(true), compute(), writeBack()];
         case 'r': return [loadAlu(false), compute(), writeBack()];
         case 'none':
           if (name === 'halt') {
@@ -531,15 +546,15 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
             return { phase: 'execute', text: 'Execute: NOP – es passiert nichts.', apply: function () {} };
           }];
         case 'addr':
-          return [jump(name === 'jmp' ? null : (name === 'jmp_n' ? 'n' : 'o'))];
+          return [jump(name === 'jmp' ? null : 'n')];
         default:
           if (name === 'ldr') {
             return [loadAr(), function () {
               var ar = this.ar, v = this.mem[ar];
               return {
                 phase: 'execute',
-                text: 'Execute 2/2: Der RAM-Inhalt an Adresse ' + this.f4(ar) + ' (' + this.f8(v) + ') wird in ' + rn(x) + ' geladen.',
-                moves: [{ from: 'ram:' + ar, to: 'r' + x, label: this.f8(v) }],
+                text: 'Execute 2/2: Der RAM-Inhalt an Adresse ' + this.f4('ram', ar) + ' (' + this.f8('ram', v) + ') wird in ' + rn(x) + ' geladen.',
+                moves: [{ from: 'ram:' + ar, to: 'r' + x, label: this.f8('ram', v) }],
                 read: ar,
                 apply: function () { self.regs[x] = v; }
               };
@@ -549,8 +564,8 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
             var ar = this.ar, v = this.regs[x];
             return {
               phase: 'execute',
-              text: 'Execute 2/2: Der Inhalt von ' + rn(x) + ' (' + this.f8(v) + ') wird in den RAM an Adresse ' + this.f4(ar) + ' geschrieben.',
-              moves: [{ from: 'r' + x, to: 'ram:' + ar, label: this.f8(v) }],
+              text: 'Execute 2/2: Der Inhalt von ' + rn(x) + ' (' + this.f8('regs', v) + ') wird in den RAM an Adresse ' + this.f4('ram', ar) + ' geschrieben.',
+              moves: [{ from: 'r' + x, to: 'ram:' + ar, label: this.f8('regs', v) }],
               write: ar,
               apply: function () { self.mem[ar] = v; }
             };
@@ -600,6 +615,9 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
     dec: 'Dezimal: Zahl von 0 bis 255',
     sdec: 'Dezimal: Zahl von −128 bis 127'
   };
+  // Die vier Blöcke mit eigenem Zahlenformat (Schlüssel wie in cpu.fmt) und ihre Namen für Beschriftungen
+  var BLOCKS = ['control', 'regs', 'alu', 'ram'];
+  var BLOCK_NAME = { control: 'Steuerwerk', regs: 'Registersatz', alu: 'ALU', ram: 'Arbeitsspeicher' };
   var DURATIONS = [1400, 900, 550, 280, 0];
   var GAPS = [700, 450, 250, 100, 0];
   var PHASES = [
@@ -682,10 +700,11 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
     };
     this.contentId = contentId;
     this.cpu = new Core.CPU();
-    this.format = 'bin';
+    var startFormat = 'bin';
     for (var i = 0; i < FORMATS.length; i++) {
-      if (FORMATS[i].id === this.opts.defaultFormat) { this.format = FORMATS[i].id; }
+      if (FORMATS[i].id === this.opts.defaultFormat) { startFormat = FORMATS[i].id; }
     }
+    this.formats = {};
     this.speed = 3;
     this.running = false;
     this.busy = false;
@@ -695,22 +714,44 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
     this.btn = {};
     this.pills = {};
     this.startMem = null;
-    this.setFormatInternal(this.format);
+    this.fmtSelects = {};
+    for (var b = 0; b < BLOCKS.length; b++) { this.setBlockFormat(BLOCKS[b], startFormat); }
   }
   C.prototype = Object.create(EventDispatcher.prototype);
   C.prototype.constructor = C;
 
-  C.prototype.setFormatInternal = function (kind) {
+  C.prototype.setBlockFormat = function (block, kind) {
     var self = this;
-    this.format = kind;
-    this.cpu.fmt = {
-      f8: function (v) { return fmtValue(v, 8, self.format); },
-      f4: function (v) { return fmtValue(v, 4, self.format); }
+    this.formats[block] = kind;
+    this.cpu.fmt[block] = {
+      f8: function (v) { return fmtValue(v, 8, self.formats[block]); },
+      f4: function (v) { return fmtValue(v, 4, self.formats[block]); }
     };
   };
 
-  C.prototype.fmt8 = function (v) { return this.cpu.fmt.f8(v); };
-  C.prototype.fmt4 = function (v) { return this.cpu.fmt.f4(v); };
+  C.prototype.fmt8 = function (block, v) { return this.cpu.fmt[block].f8(v); };
+  C.prototype.fmt4 = function (block, v) { return this.cpu.fmt[block].f4(v); };
+
+  /* Auswahlfeld „Zahlenformat“ für einen Block; wirkt nur auf diesen Block */
+  C.prototype.buildFormatSelect = function (block) {
+    var self = this;
+    var wrap = el('label', 'cpuv-fmt');
+    wrap.appendChild(el('span', null, 'Zahlenformat'));
+    var sel = el('select', 'cpuv-fmt-select', null, { 'data-block': block, 'aria-label': 'Zahlenformat ' + BLOCK_NAME[block] });
+    FORMATS.forEach(function (f) {
+      var opt = el('option', null, f.label, { value: f.id });
+      if (f.id === self.formats[block]) { opt.selected = true; }
+      sel.appendChild(opt);
+    });
+    sel.addEventListener('change', function () {
+      self.setBlockFormat(block, sel.value);
+      if (block === 'ram') { self.setRamMsg(''); }
+      self.render();
+    });
+    wrap.appendChild(sel);
+    this.fmtSelects[block] = sel;
+    return wrap;
+  };
 
   C.prototype.attach = function ($container) {
     var self = this;
@@ -781,16 +822,6 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
     speedWrap.appendChild(this.speedInput);
     bar.appendChild(speedWrap);
 
-    var fmtWrap = el('label', 'cpuv-ctl');
-    fmtWrap.appendChild(el('span', null, 'Zahlenformat'));
-    this.fmtSelect = el('select');
-    FORMATS.forEach(function (f) {
-      var opt = el('option', null, f.label, { value: f.id });
-      if (f.id === self.format) { opt.selected = true; }
-      self.fmtSelect.appendChild(opt);
-    });
-    fmtWrap.appendChild(this.fmtSelect);
-    bar.appendChild(fmtWrap);
     root.appendChild(bar);
 
     /* Statuszeile */
@@ -817,7 +848,10 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
 
     /* Steuerwerk: ein zusammenhängender Block */
     var ctl = el('section', 'cpuv-block cpuv-hue-control cpuv-control', null, { 'aria-label': 'Steuerwerk' });
-    ctl.appendChild(el('h4', 'cpuv-block-title', 'Steuerwerk'));
+    var ctlHead = el('div', 'cpuv-block-head');
+    ctlHead.appendChild(el('h4', 'cpuv-block-title', 'Steuerwerk'));
+    ctlHead.appendChild(this.buildFormatSelect('control'));
+    ctl.appendChild(ctlHead);
     var ctlGrid = el('div', 'cpuv-grid cpuv-grid-2');
     this.nodes.pc = box('pc', 'Programmzähler (PC)', '4 Bit');
     this.nodes.ar = box('ar', 'Adressregister (AR)', '4 Bit');
@@ -841,7 +875,10 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
 
     /* Registersatz */
     var regs = el('section', 'cpuv-block cpuv-hue-regs cpuv-regs', null, { 'aria-label': 'Registersatz' });
-    regs.appendChild(el('h4', 'cpuv-block-title', 'Registersatz (je 8 Bit)'));
+    var regsHead = el('div', 'cpuv-block-head');
+    regsHead.appendChild(el('h4', 'cpuv-block-title', 'Registersatz (je 8 Bit)'));
+    regsHead.appendChild(this.buildFormatSelect('regs'));
+    regs.appendChild(regsHead);
     var regGrid = el('div', 'cpuv-grid cpuv-grid-regs');
     for (var r = 0; r < 4; r++) {
       this.nodes['r' + r] = box('r' + r, 'Register ' + r + ' (R' + r + ')', '');
@@ -852,7 +889,10 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
 
     /* ALU im V-Format */
     var aluGroup = el('section', 'cpuv-block cpuv-hue-alu cpuv-alu-block', null, { 'aria-label': 'Arithmetisch-logische Einheit' });
-    aluGroup.appendChild(el('h4', 'cpuv-block-title', 'Arithmetisch-logische Einheit (ALU)'));
+    var aluHead = el('div', 'cpuv-block-head');
+    aluHead.appendChild(el('h4', 'cpuv-block-title', 'Arithmetisch-logische Einheit (ALU)'));
+    aluHead.appendChild(this.buildFormatSelect('alu'));
+    aluGroup.appendChild(aluHead);
     var aluBox = el('div', 'cpuv-alu');
     this.nodes.alu = aluBox;
     aluBox.appendChild(aluShape());
@@ -893,17 +933,18 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
     var ramFrame = el('section', 'cpuv-block cpuv-hue-ram cpuv-ram', null, { 'aria-label': 'Arbeitsspeicher' });
     var ramHead = el('div', 'cpuv-ram-head');
     ramHead.appendChild(el('h3', 'cpuv-title', 'Arbeitsspeicher (RAM), 16 × 8 Bit'));
+    var ramTools = el('div', 'cpuv-ram-tools');
+    ramTools.appendChild(this.buildFormatSelect('ram'));
     if (this.opts.memoryEditable) {
-      var ramBtns = el('div', 'cpuv-ram-btns');
       this.btn.clear = el('button', 'cpuv-btn cpuv-btn-small', 'Speicher leeren', { type: 'button' });
-      ramBtns.appendChild(this.btn.clear);
+      ramTools.appendChild(this.btn.clear);
       if (!this.opts.showAssembler) {
         // ohne Assembler-Block bleibt das Zurückholen des Startprogramms hier erreichbar
         this.btn.startup = el('button', 'cpuv-btn cpuv-btn-small', 'Startprogramm laden', { type: 'button' });
-        ramBtns.appendChild(this.btn.startup);
+        ramTools.appendChild(this.btn.startup);
       }
-      ramHead.appendChild(ramBtns);
     }
+    ramHead.appendChild(ramTools);
     ramFrame.appendChild(ramHead);
 
     var cols = el('div', 'cpuv-row cpuv-row-head');
@@ -946,11 +987,6 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
     this.btn.run.addEventListener('click', function () { self.toggleRun(); });
     this.btn.reset.addEventListener('click', function () { self.resetCPU(); });
     this.speedInput.addEventListener('input', function () { self.speed = +self.speedInput.value; });
-    this.fmtSelect.addEventListener('change', function () {
-      self.setFormatInternal(self.fmtSelect.value);
-      self.setRamMsg('');
-      self.render();
-    });
     if (this.btn.clear) {
       this.btn.clear.addEventListener('click', function () {
         for (var k = 0; k < Core.MEM_SIZE; k++) { self.cpu.mem[k] = 0; }
@@ -982,22 +1018,22 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
     cell.addEventListener('focus', function () { cell.select(); });
     cell.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { cell.blur(); }
-      else if (e.key === 'Escape') { cell.value = self.fmt8(self.cpu.mem[i]); cell.blur(); }
+      else if (e.key === 'Escape') { cell.value = self.fmt8('ram', self.cpu.mem[i]); cell.blur(); }
     });
     cell.addEventListener('change', function () {
-      var v = parseInput(cell.value, self.format);
+      var v = parseInput(cell.value, self.formats.ram);
       if (v === null) {
         cell.classList.add('is-invalid');
-        self.setRamMsg('Ungültige Eingabe in Adresse ' + i + '. ' + FORMAT_HINT[self.format] + '.', 'error');
+        self.setRamMsg('Ungültige Eingabe in Adresse ' + i + '. ' + FORMAT_HINT[self.formats.ram] + '.', 'error');
         setTimeout(function () { cell.classList.remove('is-invalid'); }, 900);
       } else {
         self.setRamMsg('');
         self.cpu.mem[i] = v;
       }
-      cell.value = self.fmt8(self.cpu.mem[i]);
+      cell.value = self.fmt8('ram', self.cpu.mem[i]);
       self.render();
     });
-    cell.addEventListener('blur', function () { cell.value = self.fmt8(self.cpu.mem[i]); });
+    cell.addEventListener('blur', function () { cell.value = self.fmt8('ram', self.cpu.mem[i]); });
 
     return { root: row, addr: addr, cell: cell, dis: dis, tags: tags };
   };
@@ -1054,8 +1090,9 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
     det.appendChild(wrap);
     det.appendChild(el('p', null,
       'x und y wählen ein Register (00 = R0 bis 11 = R3), aaaa ist eine RAM-Adresse. Programmcode und Daten liegen im selben Speicher. ' +
+      'Achtung: Bei „mov Rx, Ry“ ist Rx die Quelle und Ry das Ziel; bei allen anderen Zwei-Register-Befehlen steht das Ergebnis in Rx. ' +
       'Flag N wird gesetzt, wenn das höchste Bit des ALU-Ergebnisses 1 ist. Flag O wird gesetzt, wenn die Rechnung im Zweierkomplement überläuft. ' +
-      'Nur ALU-Befehle ändern die Flags.'));
+      'Nur ALU-Befehle ändern die Flags („mov“ kopiert nur). Zurzeit wertet nur „jmp_n“ ein Flag aus (N); O wird berechnet und angezeigt.'));
     det.appendChild(el('p', null,
       'Syntax: ein Befehl pro Zeile. Kommentare beginnen mit „#“ (bis zum Zeilenende) oder stehen zwischen /* und */ (auch über mehrere Zeilen). ' +
       'Adressen und Zahlen schreibst du als Dezimalzahl (13), hexadezimal (0xD) oder binär (0b1101), ohne „#“. ' +
@@ -1120,13 +1157,13 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
   /* ---------------- Darstellung ---------------- */
   C.prototype.render = function () {
     var cpu = this.cpu, n = this.nodes, i;
-    n.pc._val.textContent = this.fmt4(cpu.pc);
-    n.ar._val.textContent = this.fmt4(cpu.ar);
-    n.ir._val.textContent = this.fmt8(cpu.ir);
-    for (i = 0; i < 4; i++) { n['r' + i]._val.textContent = this.fmt8(cpu.regs[i]); }
-    n.aluA._val.textContent = cpu.alu.a === null ? '–' : this.fmt8(cpu.alu.a);
-    n.aluB._val.textContent = cpu.alu.b === null ? '–' : this.fmt8(cpu.alu.b);
-    n.aluR._val.textContent = cpu.alu.res === null ? '–' : this.fmt8(cpu.alu.res);
+    n.pc._val.textContent = this.fmt4('control', cpu.pc);
+    n.ar._val.textContent = this.fmt4('control', cpu.ar);
+    n.ir._val.textContent = this.fmt8('control', cpu.ir);
+    for (i = 0; i < 4; i++) { n['r' + i]._val.textContent = this.fmt8('regs', cpu.regs[i]); }
+    n.aluA._val.textContent = cpu.alu.a === null ? '–' : this.fmt8('alu', cpu.alu.a);
+    n.aluB._val.textContent = cpu.alu.b === null ? '–' : this.fmt8('alu', cpu.alu.b);
+    n.aluR._val.textContent = cpu.alu.res === null ? '–' : this.fmt8('alu', cpu.alu.res);
     n.aluOp.textContent = cpu.alu.op ? Core.ALU_LABEL[cpu.alu.op] : '–';
     n.flagN.classList.toggle('is-on', cpu.n);
     n.flagO.classList.toggle('is-on', cpu.o);
@@ -1137,8 +1174,8 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
 
     for (i = 0; i < Core.MEM_SIZE; i++) {
       var row = this.rows[i];
-      row.addr.textContent = this.fmt4(i);
-      if (this.diagram.ownerDocument.activeElement !== row.cell) { row.cell.value = this.fmt8(cpu.mem[i]); }
+      row.addr.textContent = this.fmt4('ram', i);
+      if (this.diagram.ownerDocument.activeElement !== row.cell) { row.cell.value = this.fmt8('ram', cpu.mem[i]); }
       row.dis.textContent = Core.decode(cpu.mem[i]).text;
       row.tags.innerHTML = '';
       if (cpu.pc === i) { row.tags.appendChild(el('span', 'cpuv-tag cpuv-tag-pc', 'PC')); }

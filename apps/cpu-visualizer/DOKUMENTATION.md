@@ -1,6 +1,6 @@
 # CPU-Visualisierung – Übergabedokumentation
 
-Stand: 29.11.2026 · Repository: `severinreichert/sevsplace` · Ordner: `apps/cpu-visualizer/`
+Stand: 30.11.2026 · Repository: `severinreichert/sevsplace` · Ordner: `apps/cpu-visualizer/`
 Live-Adresse: `https://severinreichert.github.io/sevsplace/apps/cpu-visualizer/`
 
 Dieses Dokument erklärt die Anwendung so, dass eine Person ohne Vorwissen sie betreiben, verstehen und weiterentwickeln kann. Es enthält eine vollständige Liste aller Funktionen und Datenstrukturen mit ihren Abhängigkeiten (Abschnitte 7 und 8). Die Abhängigkeitsangaben in Abschnitt 8 wurden aus dem Quelltext abgeleitet und von Hand nachgeprüft; sie stimmen mit dem Stand der Datei `cpu-visualizer.js` zum oben genannten Datum überein.
@@ -91,6 +91,7 @@ Wichtige Funktionen für Lernende:
 
 - Programme im Einzelschritt (ein „Takt“ = ein Mikroschritt), befehlsweise oder automatisch ausführen, Tempo einstellbar.
 - Jede der 16 Speicherzellen lässt sich **von Hand überschreiben** (binär, hexadezimal oder dezimal).
+- Das **Zahlenformat** (binär, hexadezimal, dezimal, Zweierkomplement) lässt sich für jeden Block einzeln umstellen: Steuerwerk, Registersatz, ALU und Arbeitsspeicher.
 - Ein **Assembler** übersetzt Programmtext in den Speicher; umgekehrt kann der Speicher als Assembler-Text angezeigt werden.
 - Die Anwendung erklärt sich selbst: Erklärtext zu jedem Schritt, aufklappbare Befehlssatz-Tabelle.
 
@@ -156,7 +157,7 @@ Verarbeitet von `app.js`. Mehrere Parameter werden mit `&` verbunden.
 
 | Parameter | Wirkung | Beispiel |
 |---|---|---|
-| `format` | Standard-Zahlenformat: `bin`, `hex`, `dec`, `sdec` | `?format=hex` |
+| `format` | Start-Zahlenformat **aller vier Blöcke**: `bin`, `hex`, `dec`, `sdec` (danach lässt sich jeder Block einzeln umstellen) | `?format=hex` |
 | `assembler=0` | Assembler-Block ausblenden (die Befehlssatz-Referenz bleibt) | `?assembler=0` |
 | `editable=0` | Speicherzellen sperren | `?editable=0` |
 | `task` | Aufgabentext über dem Prozessor | `?task=Berechne 3+4` |
@@ -230,7 +231,7 @@ Die Abhängigkeit zeigt nur nach unten: Der Kern weiß nichts von der Oberfläch
 1. **Kern ohne DOM.** Alles Fachliche (Befehle, Rechenwerk, Assembler, Ablauf) steckt im Kern. Die Oberfläche zeigt nur an.
 2. **Ein Mikroschritt ist eine Beschreibung mit „Anwenden“-Funktion.** `cpu.nextOp()` ändert den Zustand nicht. Es liefert ein Objekt, das beschreibt, was geschieht (Erklärtext, Datenbewegungen, Hervorhebungen), und eine Funktion `commit()`. Die Oberfläche spielt zuerst die Animation ab und ruft **danach** `commit()`. So bleibt der angezeigte Zustand stets in sich stimmig, und eine Animation kann abgebrochen werden, ohne den Prozessor zu verändern.
 3. **Fabriken statt fertiger Schritte.** Die Warteschlange `cpu.queue` enthält Funktionen, die einen Schritt erst **beim Ausführen** berechnen. Dadurch sehen sie immer den aktuellen Zustand (etwa die Register nach dem vorigen Schritt).
-4. **Zahlenformat ist reine Darstellung.** Der Prozessor speichert Zahlen 0–255. Binär/Hex/Dezimal entsteht erst bei der Anzeige über `cpu.fmt`, das die Oberfläche einhängt.
+4. **Zahlenformat ist reine Darstellung und gilt je Block.** Der Prozessor speichert Zahlen 0–255. Binär/Hex/Dezimal entsteht erst bei der Anzeige. Jeder der vier Blöcke (`control` = Steuerwerk, `regs` = Registersatz, `alu` = ALU, `ram` = Arbeitsspeicher) hat sein eigenes Format; die Oberfläche hängt die Formatierer als `cpu.fmt[block]` in den Prozessor ein. Zahlen in Erklärtexten und Datenpaketen erscheinen im Format des Blocks, **aus dem der Wert stammt**; RAM-Adressen stehen im Format des Arbeitsspeichers (Abschnitt 5.4).
 5. **Abbruch über ein Token.** `token` wird bei jedem Reset erhöht. Laufende Schritte (Promises) merken sich den Wert und verwerfen ihr Ergebnis, wenn er sich geändert hat.
 6. **Begrenzte CSS-Reichweite.** Alle Regeln beginnen mit `.h5p-cpu-visualizer` und alle Klassen mit `cpuv-`. Die Klasse setzt `attach`. So stört die Anwendung nie die Seite, in die sie eingebettet ist.
 
@@ -261,7 +262,7 @@ Ein Iframe Embedder-Rahmen hat feste Höhe und keine Scrollbalken. `app.js` erke
 | Zustand | Besitzer | Gelesen von |
 |---|---|---|
 | Prozessor (Register, PC, AR, IR, Flags, ALU-Anzeige, Speicher, Warteschlange, Zähler) | `this.cpu` (Instanz von `Core.CPU`) | `render`, Mikroschritt-Fabriken |
-| Zahlenformat | `this.format` | `cpu.fmt` (über Closures), `render`, RAM-Zellen |
+| Zahlenformat je Block | `this.formats` (Objekt Block → Format-ID) | `cpu.fmt[block]` (über Closures), `render`, RAM-Zellen |
 | Tempo | `this.speed` | `moveDuration`, `toggleRun` |
 | Läuft/beschäftigt | `this.running`, `this.busy` | `canInteract`, `updateButtons`, `toggleRun`, `doStep` |
 | Abbruch-Marke | `this.token` | `execOp`, `doStep`, `doInstruction`, `toggleRun` |
@@ -289,19 +290,19 @@ Programm und Daten liegen im selben Speicher (Von-Neumann-Prinzip). Der Prozesso
 
 ### 5.2 Befehlssatz
 
-Jeder Befehl ist ein Byte. `xx`/`yy` wählen ein Register (`00` = R0 … `11` = R3), `aaaa` ist eine Speicheradresse, `nn` hat keine Bedeutung. **Alle 256 Bitmuster sind belegt, jedes genau einmal.** Die Tabelle entspricht der Datei `Instruction_Set.xlsx` (liegt im Repository neben der Anwendung); die Dekodierung aller 256 Bytes wurde zuletzt am 29.11.2026 gegen diese Datei geprüft (Stand der Excel-Datei: Commit „Create Instruction_Set.xlsx“ vom 27.11.2026).
+Jeder Befehl ist ein Byte. `xx`/`yy` wählen ein Register (`00` = R0 … `11` = R3), `aaaa` ist eine Speicheradresse, `nn` hat keine Bedeutung. **Alle 256 Bitmuster sind belegt, jedes genau einmal.** Die Tabelle entspricht der Datei `Instruction_Set.xlsx` (liegt im Repository neben der Anwendung); die Dekodierung aller 256 Bytes wurde zuletzt am 30.11.2026 gegen diese Datei geprüft (Stand der Excel-Datei: Commit „Update Instruction_Set.xlsx“ vom 30.11.2026).
 
-Grobe Ordnung nach den obersten Bits: `00…` NOP, HALT, neg, movs und Sprünge · `01…` Rechenbefehle (add, sub, nand, inc, dec, shl, shr) · `10…` ldr · `11…` str. Das Byte `00000000` ist ein `NOP`: leere Speicherzellen werden als NOP gelesen und ausgeführt.
+Grobe Ordnung nach den obersten Bits: `00…` NOP, HALT, neg, not, mov und Sprünge · `01…` Rechenbefehle (add, sub, nand, inc, dec, shl, shr) · `10…` ldr · `11…` str. Das Byte `00000000` ist ein `NOP`: leere Speicherzellen werden als NOP gelesen und ausgeführt.
 
 | Opcode | Mnemonic | Art (`kind`) | Wirkung | Flags |
 |---|---|---|---|---|
 | `000000nn` | `NOP` | `none` | Keine Operation | – |
 | `000001nn` | `HALT` | `none` | Prozessor hält an | – |
 | `000010xx` | `neg Rx` | `r` | Zweierkomplement: −Rx → Rx | N, O |
-| `000011xx` | `movs Rx` | `r` | Rx → Rx, setzt die Flags neu | N, O (O immer 0) |
-| `0001aaaa` | `jmp addr` | `addr` | PC ← aaaa | – |
-| `0010aaaa` | `jmp_n addr` | `addr` | PC ← aaaa, wenn N gesetzt | – |
-| `0011aaaa` | `jmp_o addr` | `addr` | PC ← aaaa, wenn O gesetzt | – |
+| `000011xx` | `not Rx` | `r` | Logische Negation: alle Bits von Rx umkehren → Rx | N, O (O immer 0) |
+| `0001xxyy` | `mov Rx, Ry` | `rr` | Wert von Rx nach Ry kopieren (**Quelle zuerst**, Rx bleibt unverändert) | – |
+| `0010aaaa` | `jmp addr` | `addr` | PC ← aaaa | – |
+| `0011aaaa` | `jmp_n addr` | `addr` | PC ← aaaa, wenn N gesetzt | – |
 | `0100xxyy` | `add Rx, Ry` | `rr` | Rx + Ry → Rx | N, O |
 | `0101xxyy` | `sub Rx, Ry` | `rr` | Rx − Ry → Rx | N, O |
 | `0110xxyy` | `nand Rx, Ry` | `rr` | Rx NAND Ry → Rx | N, O (O immer 0) |
@@ -312,11 +313,13 @@ Grobe Ordnung nach den obersten Bits: `00…` NOP, HALT, neg, movs und Sprünge 
 | `10xxaaaa` | `ldr Rx, addr` | `ra` | RAM[aaaa] → Rx | – |
 | `11xxaaaa` | `str Rx, addr` | `ra` | Rx → RAM[aaaa] | – |
 
+**Achtung bei `mov`:** Es hat zwei Register wie `add`, aber die Richtung ist umgekehrt. Bei `mov Rx, Ry` ist Rx die **Quelle** und Ry das **Ziel**; bei `add`, `sub` und `nand` steht das Ergebnis in Rx.
+
 Die Spalte „Art“ ist die interne Einteilung nach Operandenform (siehe `MNEMONICS`): `rr` zwei Register, `r` ein Register, `none` kein Operand, `addr` eine Adresse, `ra` Register und Adresse.
 
 ### 5.3 Flags
 
-Nur ALU-Befehle verändern die Flags; `ldr`, `str`, Sprünge, `NOP` und `HALT` lassen sie unverändert (auch ein genommener Sprung löscht sie nicht).
+Nur ALU-Befehle verändern die Flags; `ldr`, `str`, `mov`, Sprünge, `NOP` und `HALT` lassen sie unverändert (auch ein genommener Sprung löscht sie nicht). Das O-Flag wird berechnet und angezeigt, aber von keinem Befehl mehr ausgewertet (`jmp_o` entfällt seit der Excel-Fassung vom 30.11.2026); nur `jmp_n` liest ein Flag, nämlich N.
 
 | Befehl | N (Negativ) | O (Überlauf) |
 |---|---|---|
@@ -329,7 +332,8 @@ Nur ALU-Befehle verändern die Flags; `ldr`, `str`, Sprünge, `NOP` und `HALT` l
 | `shl` | | das Vorzeichenbit ändert sich beim Schieben |
 | `shr` | | immer 0 (`shr` schiebt logisch, von links kommt eine 0; N ist daher immer 0) |
 | `neg` | | A = −128 (0x80) |
-| `movs` | | immer 0 |
+| `not` | | immer 0 |
+| `mov` | unverändert | unverändert (kein ALU-Befehl) |
 
 ### 5.4 Mikroschritte je Befehl
 
@@ -344,18 +348,21 @@ Jeder Befehl beginnt mit denselben vier Schritten; danach folgt die Ausführung.
 | Execute (`add`, `sub`, `nand`) | 1/3 | A ← Rx, B ← Ry | `rX → aluA`, `rY → aluB` |
 | | 2/3 | ALU rechnet, Ergebnis und Flags setzen | – (ALU und Flags pulsieren) |
 | | 3/3 | Rx ← Ergebnis | `aluR → rX` |
-| Execute (`inc` … `movs`) | 1/3 | A ← Rx | `rX → aluA` |
+| Execute (`inc`, `dec`, `shl`, `shr`, `neg`, `not`) | 1/3 | A ← Rx | `rX → aluA` |
 | | 2/3, 3/3 | wie oben | |
+| Execute (`mov`) | 1/1 | Ry ← Rx (direkte Registerkopie, kein Weg über die ALU, Flags unverändert) | `rX → rY` |
 | Execute (`NOP`) | 1/1 | nichts | – |
 | Execute (`HALT`) | 1/1 | `halted` setzen | – |
 | Execute (`jmp`) | 1/1 | PC ← Adressfeld des IR | `ir → pc` |
-| Execute (`jmp_n`, `jmp_o`) | 1/1 | Flag gesetzt: wie `jmp`; sonst nur Hinweis, nichts ändert sich | `ir → pc` bzw. – (Flags pulsieren) |
+| Execute (`jmp_n`) | 1/1 | N gesetzt: wie `jmp`; sonst nur Hinweis, nichts ändert sich | `ir → pc` bzw. – (Flags pulsieren) |
 | Execute (`ldr`) | 1/2 | AR ← Adressfeld des IR | `ir → ar` |
 | | 2/2 | Rx ← RAM[AR] (Zeile „gelesen“) | `ram:<AR> → rX` |
 | Execute (`str`) | 1/2 | AR ← Adressfeld des IR | `ir → ar` |
 | | 2/2 | RAM[AR] ← Rx (Zeile „geschrieben“) | `rX → ram:<AR>` |
 
-Mikroschritte je Befehl insgesamt: `add`/`sub`/`nand` und alle Ein-Register-Befehle **7**, `ldr`/`str` **6**, `NOP`/`HALT`/Sprünge **5**. Das Beispielprogramm (4 × 3) braucht 20 Befehle und 121 Takte.
+Mikroschritte je Befehl insgesamt: `add`/`sub`/`nand` und die Ein-Register-ALU-Befehle (`inc`, `dec`, `shl`, `shr`, `neg`, `not`) **7**, `ldr`/`str` **6**, `mov`/`NOP`/`HALT`/Sprünge **5**. Das Beispielprogramm (4 × 3) braucht 20 Befehle und 121 Takte.
+
+**Zahlenformat in den Schritten:** Jeder Wert in Erklärtext und Datenpaket erscheint im Format des Blocks, aus dem er stammt: PC, AR, IR und Adressfeld des IR im Format des Steuerwerks; Registerinhalte (auch die Eingänge A und B beim Laden aus den Registern) im Format des Registersatzes; ALU-Ergebnisse im Format der ALU; RAM-Adressen und -Inhalte im Format des Arbeitsspeichers. Bei verschiedenen Formaten ändert sich die Schreibweise deshalb beim Ankommen des Datenpakets. Ein Format-Wechsel mitten in einem Schritt wirkt erst im nächsten Erklärtext.
 
 ### 5.5 Getroffene Annahmen
 
@@ -364,10 +371,10 @@ Einige Punkte waren im Auftrag nicht festgelegt und wurden bei der Entwicklung s
 1. **Flags:** N = höchstes Bit des Ergebnisses; O = Zweierkomplement-Überlauf (Regeln in 5.3). Die Regel für `shl` ist eine Festlegung.
 2. **`shr` schiebt logisch**, nicht arithmetisch.
 3. **Programmzähler und Adressregister sind getrennt.** Die Vorgabe nannte den Programmzähler „Address Register“. Da `ldr`/`str` eine Datenadresse an den Speicher legen müssen, während der PC schon auf den nächsten Befehl zeigt, werden beide Register getrennt dargestellt.
-4. **Nur ALU-Befehle ändern Flags.** `movs` setzt N neu und löscht O.
+4. **Nur ALU-Befehle ändern Flags.** `not` setzt N aus dem Ergebnis und löscht O; `mov` ist keine ALU-Operation und ändert keine Flags. Seit der Excel-Fassung vom 30.11.2026 gibt es keinen Befehl mehr, der die Flags gezielt zurücksetzt (`movs` entfiel).
 5. **Der Programmzähler läuft modulo 16:** Nach Adresse 15 folgt 0.
 6. **`NOP` und `HALT` ignorieren die Bits `nn`.**
-7. **Unstimmigkeiten in `Instruction_Set.xlsx`:** (a) Bei den Zwei-Register-Befehlen steht „yy is index of Rx“. Gelesen wurde das als „Ry“. (b) Bei `neg` und `movs` steht im Muster `000010nn` bzw. `000011nn`, die Beschreibung nennt aber „xx is index of Rx“. Gelesen wurde das als `xx` (Registerauswahl in den unteren zwei Bits); mit `nn` hätten die Befehle keinen Operanden. (c) NOP und HALT stehen in der Excel-Datei als je vier Einzelzeilen (`00000000`–`00000011`, `00000100`–`00000111`); in der Anwendung sind das `000000nn` und `000001nn`. (d) Die Mnemonic-Spalte schreibt Adressen mit `#` (`jmp #addr`); der Assembler der Anwendung schreibt sie ohne `#` (Abschnitt 6.1).
+7. **Unstimmigkeiten und Deutungen bei `Instruction_Set.xlsx`:** (a) Bei den Zwei-Register-Befehlen, auch bei `mov`, steht „yy is index of Rx“. Gelesen wurde das als „Ry“. (b) Die Beschreibung von `mov Rx, Ry` lautet „Move value of Rx into Ry“. Gelesen wurde das **wörtlich**: Quelle ist Rx, Ziel ist Ry (Ry ← Rx). Das ist umgekehrt zu `add`/`sub`/`nand`, wo das Ergebnis in Rx landet; sollte die Excel-Datei hier einen Fehler haben, ist das eine Änderung in `decode`, `encode` und im `mov`-Schritt von `CPU.execOps`. (c) Die Excel-Datei sagt nichts darüber, ob `mov` die ALU nutzt oder Flags ändert. Umgesetzt wurde eine direkte Registerkopie in einem Schritt ohne ALU und ohne Flag-Änderung. (d) NOP und HALT stehen als je vier Einzelzeilen (`00000000`–`00000011`, `00000100`–`00000111`); in der Anwendung sind das `000000nn` und `000001nn`. (e) Die Mnemonic-Spalte schreibt Adressen mit `#` (`jmp #addr`); der Assembler der Anwendung schreibt sie ohne `#` (Abschnitt 6.1). (f) Gegenüber der Fassung vom 27.11.2026 sind `movs` und `jmp_o` entfallen, `not` und `mov` neu, und `jmp`/`jmp_n` haben neue Bitmuster. Alte Programme mit `movs` oder `jmp_o` melden „Unbekannter Befehl“.
 8. **Nach dem Zurücksetzen** ist das IR 0 (`0000 0000`, ein NOP), der Decoder zeigt „–“, bis zum ersten Dekodieren steht dort „Noch kein Befehl dekodiert“.
 
 ---
@@ -382,7 +389,7 @@ Einige Punkte waren im Auftrag nicht festgelegt und wurden bei der Entwicklung s
 - **Labels:** `name:` definiert eine Sprungmarke auf die aktuelle Adresse (mehrere Labels vor einem Befehl sind möglich). Labels sind überall erlaubt, wo eine Adresse stehen kann (`jmp loop`, `ldr R0, zaehler`). Groß-/Kleinschreibung zählt nicht.
 - **Kommentare:** `#` bis zum Zeilenende **oder** `/* … */` (auch über mehrere Zeilen oder mitten in einer Zeile). **`;` und `//` sind nicht mehr erlaubt.**
 - **Direktiven:** `.org n` setzt die nächste Speicheradresse (0–15); `.byte wert, …` (auch `.db`) legt Datenbytes ab, erlaubt sind −128 bis 255.
-- **Kurzformen:** `jmpn` für `jmp_n`, `jmpo` für `jmp_o`.
+- **Kurzform:** `jmpn` für `jmp_n`.
 
 ```
 /* 4 x 3 durch wiederholte Addition
@@ -449,10 +456,12 @@ Die Angaben „verwendet von“ in 7.1 stammen aus der automatischen Auswertung 
 | `MEM_SIZE` | Core | Zahl `16`: Größe des Speichers | `assemble`, `disassemble`, `CPU`, `C.build`, `C.applyInitialProgram`, `C.render`; als `Core.MEM_SIZE` exportiert |
 | `ALU_LABEL` | Core | Objekt Operation → Anzeigetext, z. B. `add: "A + B"`, `shl: "A << 1"`, `neg: "−A"` | `CPU.execOps`, `C.render`; als `Core.ALU_LABEL` exportiert |
 | `MNEMONICS` | Core | Objekt Befehlsname → Art (`rr`, `r`, `none`, `addr`, `ra`) | `assemble` |
-| `ALIAS` | Core | Objekt Kurzform → Befehlsname (`jmpn` → `jmp_n`, `jmpo` → `jmp_o`) | `assemble` |
+| `ALIAS` | Core | Objekt Kurzform → Befehlsname (`jmpn` → `jmp_n`) | `assemble` |
 | `ISA` | Core | Array aus 16 Zeilen `[Opcode-Muster, Mnemonic, Wirkung]` für die Referenztabelle | `C.buildReference`; als `Core.ISA` exportiert |
 | `DEFAULT_ASM` | Oberfläche | Text des Beispielprogramms (4 × 3) | `C`; als `H5P.CPUVisualizer.DEFAULT_ASM` exportiert |
-| `FORMATS` | Oberfläche | Array aus `{id, label}`: `bin`/Binär, `hex`/Hexadezimal, `dec`/Dezimal, `sdec`/Dezimal (Zweierkomplement) | `C`, `C.build` |
+| `BLOCKS` | Oberfläche | Array `["control", "regs", "alu", "ram"]`: die vier Blöcke mit eigenem Zahlenformat (Schlüssel wie in `cpu.fmt`) | `C` |
+| `BLOCK_NAME` | Oberfläche | Objekt Block → Name für Beschriftungen (`Steuerwerk`, `Registersatz`, `ALU`, `Arbeitsspeicher`) | `C.buildFormatSelect` |
+| `FORMATS` | Oberfläche | Array aus `{id, label}`: `bin`/Binär, `hex`/Hexadezimal, `dec`/Dezimal, `sdec`/Dezimal (Zweierkomplement) | `C`, `C.buildFormatSelect` |
 | `FORMAT_HINT` | Oberfläche | Objekt Format-ID → Eingabehinweis für Fehlermeldungen | `C.buildRow` |
 | `DURATIONS` | Oberfläche | `[1400, 900, 550, 280, 0]`: Animationsdauer je Tempostufe in ms | `C.moveDuration` |
 | `GAPS` | Oberfläche | `[700, 450, 250, 100, 0]`: Pause zwischen Schritten im Dauerlauf in ms | `C.toggleRun` |
@@ -467,7 +476,7 @@ Erzeugt von `decode`, verwendet von `CPU.fetchOps` (Decode-Schritt, Ergebnis lan
 | Feld | Typ | Bedeutung |
 |---|---|---|
 | `byte` | Zahl | Das dekodierte Byte (0–255) |
-| `name` | Text | Interner Name: `add sub nand inc dec shl shr neg movs nop halt jmp jmp_n jmp_o ldr str` |
+| `name` | Text | Interner Name: `add sub nand inc dec shl shr neg not mov nop halt jmp jmp_n ldr str` |
 | `kind` | Text | Operandenform: `rr`, `r`, `none`, `addr`, `ra` |
 | `x` | Zahl | Registernummer Rx (0–3); bei `nop`/`halt` die bedeutungslosen Bits `nn` |
 | `y` | Zahl | Registernummer Ry (0–3), nur bei `rr` |
@@ -493,7 +502,7 @@ Erzeugt von `decode`, verwendet von `CPU.fetchOps` (Decode-Schritt, Ergebnis lan
 | Feld | Typ | Bedeutung | Gesetzt von |
 |---|---|---|---|
 | `mem` | Zahl[16] | Arbeitsspeicher, 0–255 je Zelle | Oberfläche (Laden, Eingabe), Schritt von `str` |
-| `fmt` | `{f8, f4}` | Formatierer für Erklärtexte; Standard Binär | Konstruktor; Oberfläche ersetzt ihn (`C.setFormatInternal`) |
+| `fmt` | `{control, regs, alu, ram}`, je `{f8, f4}` | Formatierer für Erklärtexte und Datenpakete, einer je Block; Standard Binär | Konstruktor; Oberfläche ersetzt sie (`C.setBlockFormat`) |
 | `regs` | Zahl[4] | Register R0–R3 | `reset`; Schritte `writeBack`, `ldr` |
 | `pc` | Zahl | Programmzähler (0–15) | `reset`; Fetch 3/3; Sprünge |
 | `ar` | Zahl | Adressregister (0–15) | `reset`; Fetch 1/3; `ldr`/`str` Schritt 1 |
@@ -534,7 +543,8 @@ Erzeugt von `decode`, verwendet von `CPU.fetchOps` (Decode-Schritt, Ergebnis lan
 | `opts` | Konstruktor | Ausgewertete Optionen (7.7) |
 | `contentId` | Konstruktor | H5P-Inhalts-ID; **wird nur abgelegt, nirgends verwendet** |
 | `cpu` | Konstruktor | Der Prozessor (`Core.CPU`) |
-| `format` | Konstruktor, `setFormatInternal` | Aktuelles Zahlenformat |
+| `formats` | Konstruktor, `setBlockFormat` | Objekt Block → Format-ID (`control`, `regs`, `alu`, `ram`) |
+| `fmtSelects` | Konstruktor, `buildFormatSelect` | Objekt Block → `<select>` der Formatauswahl |
 | `speed` | Konstruktor, Tempo-Regler | Tempostufe 1–5 (Standard 3) |
 | `running` | `toggleRun`, `onHalted`, `resetCPU` | Dauerlauf aktiv |
 | `busy` | `doStep`, `resetCPU` | Ein Mikroschritt läuft gerade |
@@ -545,7 +555,7 @@ Erzeugt von `decode`, verwendet von `CPU.fetchOps` (Decode-Schritt, Ergebnis lan
 | `pills` | `build` | Phasen-Etiketten: `fetch`, `decode`, `execute` |
 | `startMem` | `applyInitialProgram` | Kopie des Start-Speichers; **wird nur gesetzt, nirgends ausgewertet** |
 | `root`, `canAnimate`, `activeAnims` | `attach` | Wurzelelement; Animationen möglich?; laufende Animationen |
-| `speedInput`, `fmtSelect`, `counters`, `narration`, `diagram`, `busEl`, `ramMsg` | `build` | Bedienelemente und Anzeigebereiche |
+| `speedInput`, `counters`, `narration`, `diagram`, `busEl`, `ramMsg` | `build` | Bedienelemente und Anzeigebereiche |
 | `asmArea`, `asmMsg` | `buildAssembler` | Textfeld und Meldebereich des Assemblers (fehlen ohne Assembler) |
 
 **`nodes`:** `pc`, `ar`, `ir`, `dec` (Decoder-Kasten), `decText`, `decExplain`, `r0`–`r3`, `alu` (ALU-Behälter), `aluA`, `aluB`, `aluR`, `aluOp`, `flags` (Flag-Streifen), `flagN`, `flagO`. Die Kästen aus der Funktion `box` tragen ihr Wertfeld als `_val`.
@@ -560,7 +570,7 @@ Der Konstruktor erwartet ein Objekt; `app.js` füllt es aus den URL-Parametern (
 |---|---|---|---|---|
 | `taskText` | Text | leer | `task` | Aufgabentext oberhalb des Prozessors |
 | `assembly` | Text | `DEFAULT_ASM` | `asm` | Startprogramm; leerer Text = leerer Speicher |
-| `defaultFormat` | Text | `bin` | `format` | Anfangs-Zahlenformat (`bin`, `hex`, `dec`, `sdec`) |
+| `defaultFormat` | Text | `bin` | `format` | Anfangs-Zahlenformat **aller vier Blöcke** (`bin`, `hex`, `dec`, `sdec`); danach pro Block umschaltbar |
 | `showAssembler` | Boolean | `true` | `assembler` | Assembler-Block anzeigen |
 | `memoryEditable` | Boolean | `true` | `editable` | Speicherzellen editierbar; sonst gesperrt, ohne „Speicher leeren“ |
 
@@ -575,7 +585,7 @@ Dieselben fünf Optionen gab es als Eingabefelder in der früheren H5P-Bibliothe
 
 ## 8. Funktionsreferenz
 
-Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfunktion in `app.js` und die Nachbildungen in `h5p-shim.js`, gruppiert nach Aufgabe und in der Reihenfolge des Quelltextes.
+Alle benannten Funktionen von `cpu-visualizer.js` (59 Stück) sowie die Startfunktion in `app.js` und die Nachbildungen in `h5p-shim.js`, gruppiert nach Aufgabe und in der Reihenfolge des Quelltextes.
 
 **Schreibweise der Namen:**
 
@@ -621,7 +631,7 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 **Ruft auf:** `pad`  
 **Wird aufgerufen von:** `decode`, `disassemble`, `CPU`
 
-**Hinweise:** Auch als Standard-Formatierer des Prozessors (`CPU.fmt`) und für die Erklärtexte in `decode` im Einsatz.
+**Hinweise:** Auch als Standard-Formatierer des Prozessors (`cpu.fmt[block]`) und für die Erklärtexte in `decode` im Einsatz.
 
 #### `displayName(name)`
 
@@ -656,7 +666,7 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 **Ruft auf:** `bits`, `displayName`  
 **Wird aufgerufen von:** `disassemble`, `CPU.fetchOps`, `C.render`
 
-**Hinweise:** Jedes der 256 möglichen Bytes ergibt einen gültigen Befehl. Bei `NOP` und `HALT` stehen in `x` die bedeutungslosen Bits `nn`. Die Entscheidung läuft über die obersten Bits: `10`/`11` → `ldr`/`str`; `01` → (Bits 7–4 = `0100`, `0101`, `0110`) `add`/`sub`/`nand` oder (Bits 7–4 = `0111`) `inc`/`dec`/`shl`/`shr`; `00` → (Bits 7–4 = `0000`) `NOP`/`HALT`/`neg`/`movs` oder (Bits 7–4 = `0001`, `0010`, `0011`) `jmp`/`jmp_n`/`jmp_o`. Das Byte `00000000` ergibt `NOP`, leerer Speicher besteht also aus NOPs.
+**Hinweise:** Jedes der 256 möglichen Bytes ergibt einen gültigen Befehl. Bei `NOP` und `HALT` stehen in `x` die bedeutungslosen Bits `nn`. Die Entscheidung läuft über die obersten Bits: `10`/`11` → `ldr`/`str`; `01` → (Bits 7–4 = `0100`, `0101`, `0110`) `add`/`sub`/`nand` oder (Bits 7–4 = `0111`) `inc`/`dec`/`shl`/`shr`; `00` → (Bits 7–4 = `0000`) `NOP`/`HALT`/`neg`/`not`, (`0001`) `mov` oder (`0010`, `0011`) `jmp`/`jmp_n`. Bei `mov` ist `x` die Quelle und `y` das Ziel. Das Byte `00000000` ergibt `NOP`, leerer Speicher besteht also aus NOPs.
 
 #### `encode(name, x, y, a)`
 
@@ -674,13 +684,13 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 
 **Zweck:** Rechenwerk: berechnet Ergebnis und Flags für eine ALU-Operation. Reine Funktion ohne Zustand.
 
-**Parameter:** `op` einer von `add sub nand inc dec shl shr neg movs`, `a` erster Operand, `b` zweiter Operand (nur für `add`, `sub`, `nand`, sonst ignoriert).
+**Parameter:** `op` einer von `add sub nand inc dec shl shr neg not`, `a` erster Operand, `b` zweiter Operand (nur für `add`, `sub`, `nand`, sonst ignoriert).
 
 **Rückgabe:** `{res, n, o}`: `res` 8-Bit-Ergebnis, `n` Negativ-Flag (Bit 7 des Ergebnisses), `o` Überlauf-Flag (Zweierkomplement-Überlauf; Regeln siehe Abschnitt 5.3).
 
 **Wird aufgerufen von:** `CPU.execOps`
 
-**Hinweise:** Unbekannte Operationen verhalten sich wie `movs`.
+**Hinweise:** Unbekannte Operationen geben `A` unverändert zurück. `mov` ist keine ALU-Operation und kommt hier nicht vor.
 
 ### 8.3 Core: Assembler
 
@@ -724,7 +734,7 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 **Wird aufgerufen von:** `C.applyInitialProgram`, `C.loadAssembly`  
 **Nutzt Konstanten/Tabellen:** `ALIAS`, `MEM_SIZE`, `MNEMONICS`
 
-**Hinweise:** Bei `errors.length > 0` darf `mem` nicht verwendet werden (die Oberfläche lädt dann nichts). Einzelne Befehle oder Datenwerte werden pro Zeile ausgewertet; Labels (`name:`, auch mehrere vor einem Befehl) gelten ab der aktuellen Adresse. `jmpn`/`jmpo` sind Kurzformen von `jmp_n`/`jmp_o`. Bekannte Eigenheit: Steht ein Label in derselben Zeile **vor** `.org`, erhält es noch die alte Adresse.
+**Hinweise:** Bei `errors.length > 0` darf `mem` nicht verwendet werden (die Oberfläche lädt dann nichts). Einzelne Befehle oder Datenwerte werden pro Zeile ausgewertet; Labels (`name:`, auch mehrere vor einem Befehl) gelten ab der aktuellen Adresse. `jmpn` ist eine Kurzform von `jmp_n`. Bekannte Eigenheit: Steht ein Label in derselben Zeile **vor** `.org`, erhält es noch die alte Adresse.
 
 **Lokale Hilfsfunktionen:**
 
@@ -751,7 +761,7 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 
 #### `new Core.CPU()`
 
-**Zweck:** Konstruktor des Prozessors: legt den Speicher (16 × 0) und den Standard-Formatierer `fmt` an und ruft `reset`.
+**Zweck:** Konstruktor des Prozessors: legt den Speicher (16 × 0) und je Block einen Standard-Formatierer (`fmt.control`, `fmt.regs`, `fmt.alu`, `fmt.ram`) an und ruft `reset`.
 
 **Rückgabe:** Prozessor-Objekt (Zustandsfelder siehe Abschnitt 7.4).
 
@@ -759,7 +769,11 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 **Wird aufgerufen von:** `C`  
 **Nutzt Konstanten/Tabellen:** `MEM_SIZE`
 
-**Hinweise:** Der Prozessor kennt keine Oberfläche. Die Oberfläche ersetzt `fmt` (siehe `C.setFormatInternal`), damit die Erklärtexte im gewählten Zahlenformat erscheinen.
+**Hinweise:** Der Prozessor kennt keine Oberfläche. Die Oberfläche ersetzt die Formatierer je Block (siehe `C.setBlockFormat`), damit die Erklärtexte und Datenpakete im gewählten Zahlenformat des jeweiligen Blocks erscheinen.
+
+**Lokale Hilfsfunktionen:**
+
+- `plain()`: Erzeugt einen Standard-Formatierer `{f8, f4}`, der Werte binär mit `bits` ausgibt. Der Konstruktor legt vier davon an (je Block einen).
 
 #### `cpu.reset()`
 
@@ -769,21 +783,23 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 
 **Hinweise:** **Speicher (`mem`) und Formatierer (`fmt`) bleiben erhalten.** Das IR startet mit 0, `decoded` mit `null`.
 
-#### `cpu.f8(v)`
+#### `cpu.f8(block, v)`
 
-**Zweck:** Formatiert einen 8-Bit-Wert mit dem aktuellen Formatierer (`fmt.f8`).
+**Zweck:** Formatiert einen 8-Bit-Wert mit dem Formatierer des angegebenen Blocks (`fmt[block].f8`).
 
-**Parameter:** `v` 0–255.
+**Parameter:** `block` `control`, `regs`, `alu` oder `ram`; `v` 0–255.
 
 **Rückgabe:** String.
 
 **Wird aufgerufen von:** `CPU.fetchOps`, `CPU.execOps`, Mikroschritt-Fabriken in `CPU.fetchOps` und `CPU.execOps`
 
-#### `cpu.f4(v)`
+**Hinweise:** Welcher Block zu nennen ist, regelt die Quellen-Regel: der Block, aus dem der Wert stammt (Abschnitt 5.4).
 
-**Zweck:** Formatiert einen 4-Bit-Wert (Adresse) mit dem aktuellen Formatierer (`fmt.f4`).
+#### `cpu.f4(block, v)`
 
-**Parameter:** `v` 0–15.
+**Zweck:** Formatiert einen 4-Bit-Wert (Adresse) mit dem Formatierer des angegebenen Blocks (`fmt[block].f4`).
+
+**Parameter:** `block` wie bei `f8`; `v` 0–15.
 
 **Rückgabe:** String.
 
@@ -809,11 +825,11 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 **Ruft auf:** `decode`, `CPU.f8`, `CPU.f4`, `CPU.execOps`  
 **Wird aufgerufen von:** `CPU.nextOp`
 
-**Hinweise:** Der Decode-Schritt ruft `decode` auf dem IR und hängt beim Commit die Ergebnisse von `execOps` an die Warteschlange.
+**Hinweise:** Der Decode-Schritt ruft `decode` auf dem IR und hängt beim Commit die Ergebnisse von `execOps` an die Warteschlange. Zahlen in Text und Datenpaket stehen im Format des Quellblocks: PC/AR/IR im Steuerwerk-Format, RAM-Adresse und -Inhalt im RAM-Format.
 
 #### `cpu.execOps(d)`
 
-**Zweck:** Erzeugt die Schritt-Fabriken für die **Ausführung** eines dekodierten Befehls. Anzahl der Schritte je Befehlsart: `rr` und `r` drei, `none` und `addr` einer, `ra` zwei.
+**Zweck:** Erzeugt die Schritt-Fabriken für die **Ausführung** eines dekodierten Befehls. Anzahl der Schritte je Befehlsart: `rr` und `r` drei (Ausnahme `mov`: einer), `none` und `addr` einer, `ra` zwei.
 
 **Parameter:** `d` Befehlsbeschreibung aus `decode`.
 
@@ -823,14 +839,15 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 **Wird aufgerufen von:** `CPU.fetchOps`  
 **Nutzt Konstanten/Tabellen:** `ALU_LABEL`
 
-**Hinweise:** Hier steckt das Verhalten jedes Befehls (Abschnitt 5.4 beschreibt es als Tabelle).
+**Hinweise:** Hier steckt das Verhalten jedes Befehls (Abschnitt 5.4 beschreibt es als Tabelle). Zahlen in Erklärtext und Datenpaket stehen im Format des Blocks, aus dem der Wert stammt (Registerwerte im Registersatz-Format, ALU-Ergebnisse im ALU-Format, RAM-Werte und RAM-Adressen im RAM-Format, Adressfeld des IR im Steuerwerk-Format).
 
 **Lokale Hilfsfunktionen:**
 
 - `loadAlu(binary)`: Schritt 1 der ALU-Befehle: Rx (und bei `binary` auch Ry) in die ALU-Eingänge laden; setzt `alu = {op, a, b, res: null}`.
 - `compute()`: Schritt 2: ruft `alu`, speichert Ergebnis in `alu.res` und setzt die Flags `n`, `o`.
 - `writeBack()`: Schritt 3: Ergebnis aus der ALU in Rx schreiben.
-- `jump(flag)`: Sprung: `flag` ist `null` (immer), `"n"` oder `"o"`. Bei erfüllter Bedingung IR-Adresse → PC, sonst nur Hinweis ohne Änderung.
+- `copyReg()`: Der einzige Schritt von `mov Rx, Ry`: Ry ← Rx als direkte Registerkopie (Datenbewegung `rX → rY`), ohne ALU und ohne Änderung der Flags.
+- `jump(flag)`: Sprung: `flag` ist `null` (immer, `jmp`) oder `"n"` (`jmp_n`). Bei erfüllter Bedingung IR-Adresse → PC, sonst nur Hinweis ohne Änderung.
 - `loadAr()`: Schritt 1 von `ldr`/`str`: Adressfeld des IR → Adressregister.
 
 ### 8.5 Oberfläche: Hilfsfunktionen
@@ -843,7 +860,7 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 
 **Rückgabe:** Das Element.
 
-**Wird aufgerufen von:** `box`, `flagItem`, `C.build`, `C.buildRow`, `C.buildAssembler`, `C.buildReference`, `C.showAsmMessage`, `C.render`, `C.animateChip`
+**Wird aufgerufen von:** `box`, `C.buildFormatSelect`, `flagItem`, `C.build`, `C.buildRow`, `C.buildAssembler`, `C.buildReference`, `C.showAsmMessage`, `C.render`, `C.animateChip`
 
 **Hinweise:** Setzt Text immer über `textContent`; Inhalte werden also nie als HTML interpretiert.
 
@@ -866,9 +883,9 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 **Rückgabe:** String.
 
 **Ruft auf:** `pad`  
-**Wird aufgerufen von:** `C.setFormatInternal`
+**Wird aufgerufen von:** `C.setBlockFormat`
 
-**Hinweise:** Wird über `C.setFormatInternal` als `cpu.fmt.f4/f8` eingehängt und dadurch auch für die Erklärtexte des Kerns genutzt.
+**Hinweise:** Wird über `C.setBlockFormat` als `cpu.fmt[block].f4/f8` eingehängt und dadurch auch für die Erklärtexte des Kerns genutzt.
 
 #### `parseInput(str, kind)`
 
@@ -927,42 +944,56 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 
 **Rückgabe:** Instanz.
 
-**Ruft auf:** `CPU`, `C.setFormatInternal`  
+**Ruft auf:** `CPU`, `C.setBlockFormat`  
 **Wird aufgerufen von:** `app.js` (Standalone) bzw. die H5P-Plattform  
-**Nutzt Konstanten/Tabellen:** `DEFAULT_ASM`, `FORMATS`
+**Nutzt Konstanten/Tabellen:** `BLOCKS`, `DEFAULT_ASM`, `FORMATS`
 
 **Hinweise:** Erbt von `H5P.EventDispatcher` (Aufruf `EventDispatcher.call(this)`; liefert `trigger("resize")`). Setzt Standardwerte: `speed = 3`, `running = false`, `busy = false`, `token = 0`. Ohne `assembly` wird `DEFAULT_ASM` geladen; ein leerer Text ergibt leeren Speicher.
 
-#### `setFormatInternal(kind)`
+#### `setBlockFormat(block, kind)`
 
-**Zweck:** Setzt das Zahlenformat (`this.format`) und hängt neue Formatierer in `cpu.fmt` ein.
+**Zweck:** Setzt das Zahlenformat **eines Blocks** (`this.formats[block]`) und hängt neue Formatierer in `cpu.fmt[block]` ein.
 
-**Parameter:** `kind` `bin`, `hex`, `dec` oder `sdec`.
+**Parameter:** `block` `control`, `regs`, `alu` oder `ram`; `kind` `bin`, `hex`, `dec` oder `sdec`.
 
 **Ruft auf:** `fmtValue`  
-**Wird aufgerufen von:** `C`, `C.build`
+**Wird aufgerufen von:** `C`, `C.buildFormatSelect`
 
-**Hinweise:** Die Formatierer lesen `this.format` erst beim Aufruf, ein späterer Wechsel wirkt also sofort. Zeichnet nicht neu; das macht der Aufrufer (`render`).
+**Hinweise:** Die Formatierer lesen `this.formats[block]` erst beim Aufruf, ein späterer Wechsel wirkt also sofort. Die anderen Blöcke bleiben unberührt. Zeichnet nicht neu; das macht der Aufrufer (`render`).
 
-#### `fmt8(v)`
+#### `fmt8(block, v)`
 
-**Zweck:** Kurzform für `cpu.fmt.f8(v)` (8-Bit-Wert im aktuellen Format).
+**Zweck:** Kurzform für `cpu.fmt[block].f8(v)`: 8-Bit-Wert im Format des angegebenen Blocks.
 
-**Parameter:** `v` 0–255.
+**Parameter:** `block` Blockschlüssel, `v` 0–255.
 
 **Rückgabe:** String.
 
 **Wird aufgerufen von:** `C.buildRow`, `C.render`, Ereignis-Handler der RAM-Zellen (in `C.buildRow`)
 
-#### `fmt4(v)`
+#### `fmt4(block, v)`
 
-**Zweck:** Kurzform für `cpu.fmt.f4(v)` (4-Bit-Wert im aktuellen Format).
+**Zweck:** Kurzform für `cpu.fmt[block].f4(v)`: 4-Bit-Wert im Format des angegebenen Blocks.
 
-**Parameter:** `v` 0–15.
+**Parameter:** `block` Blockschlüssel, `v` 0–15.
 
 **Rückgabe:** String.
 
 **Wird aufgerufen von:** `C.render`
+
+#### `buildFormatSelect(block)`
+
+**Zweck:** Erzeugt das Auswahlfeld „Zahlenformat“ für einen Block (Beschriftung plus `<select>` mit den Einträgen aus `FORMATS`, vorgewählt ist das aktuelle Format des Blocks).
+
+**Parameter:** `block` Blockschlüssel.
+
+**Rückgabe:** `<label>`-Element (Klasse `cpuv-fmt`); das `<select>` wird zusätzlich in `fmtSelects[block]` abgelegt.
+
+**Ruft auf:** `el`, `C.setBlockFormat`, `C.setRamMsg`, `C.render`  
+**Wird aufgerufen von:** `C.build`  
+**Nutzt Konstanten/Tabellen:** `BLOCK_NAME`, `FORMATS`
+
+**Hinweise:** Der Änderungs-Handler ruft `setBlockFormat(block, …)`, löscht beim Arbeitsspeicher die Meldung (`setRamMsg`) und zeichnet neu (`render`). Das Feld trägt `data-block` und eine `aria-label`-Beschriftung („Zahlenformat Steuerwerk“ usw.). Wird in `build` für alle vier Blöcke aufgerufen.
 
 #### `attach($container)`
 
@@ -982,11 +1013,11 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 
 **Parameter:** `root` Container-Element.
 
-**Ruft auf:** `el`, `box`, `C.setFormatInternal`, `aluShape`, `flagItem`, `C.buildRow`, `C.setRamMsg`, `C.buildAssembler`, `C.buildReference`, `C.restoreStartProgram`, `C.dumpToAssembler`, `C.render`, `C.setNarration`, `C.canInteract`, `C.doStep`, `C.doInstruction`, `C.toggleRun`, `C.resetCPU`  
+**Ruft auf:** `el`, `box`, `C.buildFormatSelect`, `aluShape`, `flagItem`, `C.buildRow`, `C.buildAssembler`, `C.buildReference`, `C.restoreStartProgram`, `C.dumpToAssembler`, `C.setNarration`, `C.canInteract`, `C.doStep`, `C.doInstruction`, `C.toggleRun`, `C.resetCPU`  
 **Wird aufgerufen von:** `C.attach`  
-**Nutzt Konstanten/Tabellen:** `FORMATS`, `MEM_SIZE`, `PHASES`
+**Nutzt Konstanten/Tabellen:** `MEM_SIZE`, `PHASES`
 
-**Hinweise:** Legt alle später gebrauchten Knoten in `this.nodes`, `this.rows`, `this.btn`, `this.pills` ab. Ohne Assembler (`showAssembler: false`) entfällt der Dump-Button; „Startprogramm laden“ steht dann im Kopf des Arbeitsspeichers. **Achtung bei „Ruft auf“:** `canInteract`, `doStep`, `doInstruction`, `toggleRun`, `resetCPU`, `restoreStartProgram`, `dumpToAssembler`, `setFormatInternal`, `render`, `setRamMsg` und `setNarration` werden nicht beim Aufbau aufgerufen, sondern erst von den hier verdrahteten Ereignis-Handlern (Abschnitt 9).
+**Hinweise:** Legt alle später gebrauchten Knoten in `this.nodes`, `this.rows`, `this.btn`, `this.pills` ab. Ohne Assembler (`showAssembler: false`) entfällt der Dump-Button; „Startprogramm laden“ steht dann im Kopf des Arbeitsspeichers. **Achtung bei „Ruft auf“:** `canInteract`, `doStep`, `doInstruction`, `toggleRun`, `resetCPU`, `restoreStartProgram`, `dumpToAssembler`, `render`, `setRamMsg` und `setNarration` werden nicht beim Aufbau aufgerufen, sondern erst von den hier verdrahteten Ereignis-Handlern (Abschnitt 9).
 
 #### `buildRow(i, parent)`
 
@@ -1000,7 +1031,7 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 **Wird aufgerufen von:** `C.build`  
 **Nutzt Konstanten/Tabellen:** `FORMAT_HINT`
 
-**Hinweise:** Bei ungültiger Eingabe: roter Rand für 0,9 s, Meldung über `setRamMsg`, Zelle springt auf den alten Wert zurück.
+**Hinweise:** Eingabe und Anzeige richten sich nach dem Format des **Arbeitsspeichers** (`formats.ram`), nicht nach anderen Blöcken. Bei ungültiger Eingabe: roter Rand für 0,9 s, Meldung über `setRamMsg` (mit dem Hinweis zum RAM-Format), Zelle springt auf den alten Wert zurück.
 
 #### `setRamMsg(text, kind)`
 
@@ -1008,7 +1039,7 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 
 **Parameter:** `text` Meldung (leer = löschen), `kind` `"error"`, `"ok"` oder nichts.
 
-**Wird aufgerufen von:** `C.build`, `C.buildRow`, `C.dumpToAssembler`
+**Wird aufgerufen von:** `C.buildFormatSelect`, `C.buildRow`, `C.dumpToAssembler`
 
 #### `buildAssembler(root)`
 
@@ -1079,10 +1110,10 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 
 #### `render()`
 
-**Zweck:** Zeichnet den gesamten Zustand neu: PC, AR, IR, Register, ALU-Felder und Operation, Flags (Klasse `is-on` und `aria-label`), Decoder-Text, alle 16 Speicherzeilen (Adresse, Wert, Befehlstext, PC/AR-Marken), Phasenanzeige, Zähler und Schaltflächen.
+**Zweck:** Zeichnet den gesamten Zustand neu, jeden Block in seinem eigenen Zahlenformat: PC, AR, IR (Steuerwerk), Register (Registersatz), ALU-Felder und Operation (ALU), Flags (Klasse `is-on` und `aria-label`), Decoder-Text, alle 16 Speicherzeilen (Adresse und Wert im RAM-Format, Befehlstext, PC/AR-Marken), Phasenanzeige, Zähler und Schaltflächen.
 
 **Ruft auf:** `decode`, `el`, `C.fmt8`, `C.fmt4`, `C.setPhaseIndicator`, `C.updateButtons`  
-**Wird aufgerufen von:** `C.attach`, `C.build`, `C.buildRow`, `C.execOp`, `C.resetCPU`  
+**Wird aufgerufen von:** `C.buildFormatSelect`, `C.attach`, `C.buildRow`, `C.execOp`, `C.resetCPU`  
 **Nutzt Konstanten/Tabellen:** `ALU_LABEL`, `MEM_SIZE`
 
 **Hinweise:** Einziger Weg, wie Zustand auf den Bildschirm kommt. Ein Eingabefeld mit Fokus wird nicht überschrieben, damit beim Tippen nichts verloren geht.
@@ -1278,7 +1309,7 @@ Alle benannten Funktionen von `cpu-visualizer.js` (58 Stück) sowie die Startfun
 
 ## 9. Ereignisbehandlung
 
-Die Ereignis-Handler sind anonyme Funktionen, die in `build`, `buildRow`, `buildAssembler`, `buildReference` und `attach` verdrahtet werden. Sie rufen die benannten Funktionen aus Abschnitt 8 auf.
+Die Ereignis-Handler sind anonyme Funktionen, die in `build`, `buildRow`, `buildFormatSelect`, `buildAssembler`, `buildReference` und `attach` verdrahtet werden. Sie rufen die benannten Funktionen aus Abschnitt 8 auf.
 
 | Ereignis | Element | Wirkung | Ruft auf |
 |---|---|---|---|
@@ -1287,7 +1318,7 @@ Die Ereignis-Handler sind anonyme Funktionen, die in `build`, `buildRow`, `build
 | Klick | „Start/Pause“ | Dauerlauf starten bzw. anhalten | `toggleRun` |
 | Klick | „Zurücksetzen“ | Prozessor zurücksetzen, Speicher bleibt | `resetCPU` |
 | Eingabe | Tempo-Regler | `speed` setzen (1–5) | – |
-| Änderung | Zahlenformat | Format setzen, Meldung löschen, neu zeichnen | `setFormatInternal`, `setRamMsg`, `render` |
+| Änderung | Formatauswahl eines Blocks (vier Stück, je eine im Kopf des Blocks) | Format **dieses** Blocks setzen, beim Arbeitsspeicher die Meldung löschen, neu zeichnen | `setBlockFormat`, `setRamMsg` (nur Arbeitsspeicher), `render` |
 | Klick | „Speicher leeren“ | alle Zellen auf 0, Prozessor zurücksetzen, Erklärtext | `resetCPU`, `setNarration` |
 | Klick | „Startprogramm laden“ | Programmtext und Speicher wiederherstellen | `restoreStartProgram` |
 | Klick | „Speicher als Assembler anzeigen“ | Speicher in das Textfeld schreiben | `dumpToAssembler` |
@@ -1307,17 +1338,17 @@ Die Ereignis-Handler sind anonyme Funktionen, die in `build`, `buildRow`, `build
 ```
 .h5p-cpu-visualizer                 Wurzel (Klasse setzt attach; im Standalone ist es <div id="app">)
 ├─ p.cpuv-task                      Aufgabentext (nur wenn gesetzt)
-├─ div.cpuv-toolbar                 Takt · Befehl · Start/Pause · Zurücksetzen · Tempo · Zahlenformat
+├─ div.cpuv-toolbar                 Takt · Befehl · Start/Pause · Zurücksetzen · Tempo
 ├─ div.cpuv-status                  Phasen-Etiketten (.cpuv-pill) und Zähler (.cpuv-counters)
 ├─ p.cpuv-narration                 Erklärtext (aria-live)
 ├─ div.cpuv-diagram                 Raster: Prozessor | Bus | Arbeitsspeicher; Datenpakete (.cpuv-chip) landen hier
 │  ├─ section.cpuv-frame.cpuv-cpu   „Prozessor“ (neutral, ohne Farbton; Container für drei Blöcke)
-│  │  ├─ section.cpuv-block.cpuv-hue-control.cpuv-control   Steuerwerk: PC, AR, IR, Decoder (.cpuv-box)
+│  │  ├─ section.cpuv-block.cpuv-hue-control.cpuv-control   Steuerwerk: Kopf (.cpuv-block-head mit Formatauswahl .cpuv-fmt), PC, AR, IR, Decoder (.cpuv-box)
 │  │  └─ div.cpuv-cpu-body
-│  │     ├─ section.cpuv-block.cpuv-hue-regs.cpuv-regs       Registersatz R0–R3
-│  │     └─ section.cpuv-block.cpuv-hue-alu.cpuv-alu-block   ALU (.cpuv-alu: SVG-V-Form, Eingänge, Operation, Ergebnis) und Flags
+│  │     ├─ section.cpuv-block.cpuv-hue-regs.cpuv-regs       Registersatz R0–R3 (Kopf mit eigener Formatauswahl)
+│  │     └─ section.cpuv-block.cpuv-hue-alu.cpuv-alu-block   ALU (Kopf mit eigener Formatauswahl; .cpuv-alu: SVG-V-Form, Eingänge, Operation, Ergebnis) und Flags
 │  ├─ div.cpuv-bus                  Bus (nur im breiten Layout sichtbar)
-│  └─ section.cpuv-block.cpuv-hue-ram.cpuv-ram   Arbeitsspeicher: Kopf (.cpuv-ram-head), 16 × .cpuv-row, Fuß (.cpuv-ram-foot), Meldung (.cpuv-ram-msg)
+│  └─ section.cpuv-block.cpuv-hue-ram.cpuv-ram   Arbeitsspeicher: Kopf (.cpuv-ram-head mit .cpuv-ram-tools: Formatauswahl, Schaltflächen), 16 × .cpuv-row, Fuß (.cpuv-ram-foot), Meldung (.cpuv-ram-msg)
 └─ section.cpuv-block.cpuv-hue-asm.cpuv-asm      Assembler: Titel, details.cpuv-ref, textarea.cpuv-asm-text, Schaltflächen (.cpuv-asm-btns), Meldung (.cpuv-asm-msg)
 ```
 
@@ -1372,7 +1403,7 @@ Gestaltungsregeln: **Eingabefelder** (RAM-Zellen, Textfeld, Formatauswahl) wirke
 
 - **Breiter als 900 px:** Prozessor, Bus und Arbeitsspeicher stehen nebeneinander.
 - **Bis 900 px:** `@media (max-width: 900px)` stapelt Prozessor und Arbeitsspeicher untereinander; der Bus ist ausgeblendet (`display: none`), Datenpakete laufen dann geradlinig (`useBus()`).
-- **Register:** Der Prozessor-Block ist ein „Container“ (`container: cpuv / inline-size`). Ist er schmaler als 456 px, zeigt der Registersatz zwei mal zwei statt vier nebeneinander (`@container cpuv (max-width: 456px)`).
+- **Register:** Der Prozessor-Block ist ein „Container“ (`container: cpuv / inline-size`). Ist er schmaler als 500 px, zeigt der Registersatz zwei mal zwei statt vier nebeneinander (`@container cpuv (max-width: 500px)`).
 - **Bewegungsreduktion:** Wer „Bewegung reduzieren“ eingestellt hat, sieht keine Datenpakete (`canAnimate` ist dann falsch) und keine Übergänge.
 - **ALU:** Die V-Form ist höchstens 440 px breit und zentriert.
 
@@ -1389,7 +1420,7 @@ Alle CSS-Klassen der Anwendung (alle mit Präfix `cpuv-`) und die Funktion, die 
 | `cpuv-btn` | Schaltfläche (erhaben, mit Schatten) | `C.build`, `C.buildAssembler` |
 | `cpuv-btn-primary` | Dunkle Hauptschaltfläche („Start“, „In den Speicher laden“) | `C.build`, `C.buildAssembler` |
 | `cpuv-btn-small` | Kleine Schaltfläche im Kopf des Arbeitsspeichers | `C.build` |
-| `cpuv-ctl` | Beschriftetes Bedienelement der Werkzeugleiste (Tempo, Zahlenformat) | `C.build` |
+| `cpuv-ctl` | Beschriftetes Bedienelement der Werkzeugleiste (Tempo) | `C.build` |
 | `cpuv-status` | Statuszeile aus Phasen-Etiketten und Zähler | `C.build` |
 | `cpuv-pills`, `cpuv-pill` | Behälter und einzelnes Phasen-Etikett (aktiv: `is-active`) | `C.build` |
 | `cpuv-counters` | Zähler „Takte / Befehle“ | `C.build` |
@@ -1415,7 +1446,9 @@ Alle CSS-Klassen der Anwendung (alle mit Präfix `cpuv-`) und die Funktion, die 
 | `cpuv-flag-item`, `cpuv-flag`, `cpuv-flag-text` | Eine Flag-Anzeige, ihr Kreis (gesetzt: `is-on`) und die Beschriftung | `flagItem` |
 | `cpuv-bus`, `cpuv-bus-label` | Busstreifen zwischen Prozessor und Speicher und seine gedrehte Beschriftung | `C.build` |
 | `cpuv-chip` | Datenpaket während der Animation | `C.animateChip` |
-| `cpuv-ram-head`, `cpuv-ram-btns` | Kopfzeile des Arbeitsspeichers mit Titel und Schaltflächen | `C.build` |
+| `cpuv-ram-head`, `cpuv-ram-tools` | Kopfzeile des Arbeitsspeichers mit Titel; Behälter für Formatauswahl und Schaltflächen | `C.build` |
+| `cpuv-block-head` | Kopfzeile eines Blocks im Prozessor: Titel links, eigene Formatauswahl rechts | `C.build` |
+| `cpuv-fmt`, `cpuv-fmt-select` | Beschriftung „Zahlenformat“ samt Auswahlfeld (`data-block` nennt den Block) | `C.buildFormatSelect` |
 | `cpuv-row`, `cpuv-row-head` | Zeile des Arbeitsspeichers (vier Spalten) bzw. die Spaltenüberschriften | `C.build`, `C.buildRow` |
 | `cpuv-addr`, `cpuv-cell`, `cpuv-dis` | Adresse, Eingabefeld und „Als Befehl gelesen“ einer Zeile | `C.buildRow` |
 | `cpuv-tags`, `cpuv-tag`, `cpuv-tag-pc`, `cpuv-tag-ar` | Behälter und Marken „PC“/„AR“ neben der Zeile, auf die sie zeigen | `C.buildRow`, `C.render` |
@@ -1437,7 +1470,7 @@ Alle CSS-Klassen der Anwendung (alle mit Präfix `cpuv-`) und die Funktion, die 
 
 ### 11.1 Befehlssatz ändern
 
-Die Quelle ist `Instruction_Set.xlsx`. Der Befehlssatz belegt **alle 256 Bitmuster**. Ein zusätzlicher Befehl muss ein bestehendes Muster ersetzen (z. B. die bedeutungslosen `nn`-Bits von `NOP`/`HALT` nutzen) oder die Befehlsbreite ändern. **Reine Umkodierungen** (gleiche Befehle, andere Bitmuster, wie bei der Excel-Fassung vom 27.11.2026) betreffen nur `decode`, `encode` und `ISA`. Stellen, die zu ändern sind:
+Die Quelle ist `Instruction_Set.xlsx`. Der Befehlssatz belegt **alle 256 Bitmuster**. Ein zusätzlicher Befehl muss ein bestehendes Muster ersetzen (z. B. die bedeutungslosen `nn`-Bits von `NOP`/`HALT` nutzen) oder die Befehlsbreite ändern. **Reine Umkodierungen** (gleiche Befehle, andere Bitmuster, wie bei der Excel-Fassung vom 27.11.2026) betreffen nur `decode`, `encode` und `ISA`. Ein **geänderter Befehlsvorrat** (wie bei der Fassung vom 30.11.2026: `not` und `mov` statt `movs`, kein `jmp_o`) betrifft zusätzlich `MNEMONICS`, `ALIAS`, `alu`, `ALU_LABEL` und die Fabriken in `CPU.execOps` sowie die Tests. Stellen, die zu ändern sind:
 
 1. `decode` und `encode` (Bitmuster),
 2. `MNEMONICS` (Operandenform) und gegebenenfalls `ALIAS`,
@@ -1481,7 +1514,7 @@ Alle sichtbaren Texte stehen im JavaScript: Beschriftungen in `build`, `buildAss
 
 ## 12. Tests und Qualitätssicherung
 
-Die bei der Entwicklung benutzten automatischen Tests (rund 1 200 Prüfungen) liegen **nicht im Repository**. Sie deckten ab: alle 256 Bytes (`decode`/`encode`), ALU-Randfälle, Assembler (Kommentare, Zahlenformate, Labels, alle Fehlerfälle, Hin- und Rückübersetzung mit 300 Zufallsspeichern), Programmläufe, Aufbau der Oberfläche und Bedienung im echten Browser bei 390 bis 1100 px Breite. Zusätzlich wurde die Dekodierung aller 256 Bytes gegen `Instruction_Set.xlsx` geprüft (die Excel-Datei ist dabei die Referenz, nicht der Code). Die Tests können auf Wunsch nachgeliefert werden.
+Die bei der Entwicklung benutzten automatischen Tests (rund 1 300 Prüfungen) liegen **nicht im Repository**. Sie deckten ab: alle 256 Bytes (`decode`/`encode`), ALU-Randfälle, Assembler (Kommentare, Zahlenformate, Labels, alle Fehlerfälle, Hin- und Rückübersetzung mit 300 Zufallsspeichern), Programmläufe, Aufbau der Oberfläche und Bedienung im echten Browser bei 390 bis 1100 px Breite. Zusätzlich wurde die Dekodierung aller 256 Bytes gegen `Instruction_Set.xlsx` geprüft (die Excel-Datei ist dabei die Referenz, nicht der Code). Die Tests können auf Wunsch nachgeliefert werden.
 
 ### 12.1 Kern ohne Browser prüfen
 
@@ -1506,7 +1539,7 @@ console.log(r.errors.length, cpu.regs[0], cpu.ticks, cpu.instrs);   // 0 6 18 3
 1. Seite öffnen: Beispielprogramm steht im Speicher, Meldung „Bereit …“.
 2. „Takt“ viermal: Fetch 1/3, 2/3, 3/3, Decode; Phasen-Etiketten wechseln, Datenpakete laufen.
 3. „Befehl“ und „Start“ bis HALT: Ergebnis 12 (`0000 1100`) in Zelle 15, Zähler „Takte: 121, Befehle: 20“.
-4. Speicherzelle von Hand überschreiben (gültig und ungültig), Format wechseln.
+4. Speicherzelle von Hand überschreiben (gültig und ungültig); das Zahlenformat in jedem der vier Blöcke einzeln wechseln und prüfen, dass sich die anderen Blöcke nicht ändern.
 5. Assembler: neues Programm laden; Fehler provozieren (`;` oder `#13`): Meldung, Speicher unverändert.
 6. „Speicher als Assembler anzeigen“ und „Startprogramm laden“.
 7. Fenster schmal ziehen (unter 900 px): Layout stapelt sich, keine waagerechte Scrollleiste.
@@ -1523,6 +1556,7 @@ console.log(r.errors.length, cpu.regs[0], cpu.ticks, cpu.instrs);   // 0 6 18 3
 - **Ungenutzte Felder:** `contentId` und `startMem` werden abgelegt, aber nirgends ausgewertet (Reste der H5P-Herkunft bzw. einer früheren Fassung). Entfernen ist gefahrlos.
 - **URL-Parameter:** `&`, `#` und `%` sind in Texten nicht übergebbar (2.3, 2.4).
 - **Programmgröße:** Maximal 16 Byte für Programm **und** Daten; das ist Teil der Aufgabe, aber für Lernende eine häufige Fehlerquelle (Fehlermeldung „Der Speicher hat nur 16 Zellen …“).
+- **Format-Wechsel mitten im Schritt:** Der bereits angezeigte Erklärtext bleibt im alten Format; erst der nächste Schritt verwendet das neue.
 - **Barrierefreiheit:** Erklärtexte sind ein `aria-live`-Bereich, Flags tragen `aria-label`, Eingabefelder haben Beschriftungen; Datenpakete und Hervorhebungen sind rein visuell. Ein Test mit Screenreader steht aus.
 - **Kein Speichern:** Programme und Speicherinhalt gehen beim Neuladen verloren (es wird nichts im Browser abgelegt, kein `localStorage`).
 - **Zwischenspeicher:** Nach einem Push kann der Browser die alte Fassung bis zu 10 Minuten zeigen (2.2).

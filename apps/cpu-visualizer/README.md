@@ -37,7 +37,7 @@ HALT
 ## Einstellungen per URL-Parameter
 | Parameter | Wirkung | Beispiel |
 |---|---|---|
-| `format` | Standard-Zahlenformat: `bin`, `hex`, `dec`, `sdec` | `?format=hex` |
+| `format` | Start-Zahlenformat aller vier Blöcke (Steuerwerk, Registersatz, ALU, Arbeitsspeicher): `bin`, `hex`, `dec`, `sdec`. Danach lässt sich jeder Block einzeln umstellen. | `?format=hex` |
 | `assembler=0` | Assembler-Editor ausblenden (die Befehlssatz-Referenz bleibt) | `?assembler=0` |
 | `editable=0` | Speicherzellen sperren | `?editable=0` |
 | `task` | Aufgabentext über dem Prozessor | `?task=Berechne 3+4` |
