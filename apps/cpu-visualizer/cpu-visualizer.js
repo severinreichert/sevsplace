@@ -31,8 +31,8 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
 
     /* Referenztabelle für die Oberfläche: [Opcode, Mnemonic, Wirkung] */
     var ISA = [
-      ['000000nn', 'NOP', 'Keine Operation (nn ohne Bedeutung)'],
-      ['000001nn', 'HALT', 'Programm beenden (nn ohne Bedeutung)'],
+      ['000000nn', 'NOP', 'Keine Operation'],
+      ['000001nn', 'HALT', 'Programm beenden'],
       ['000010xx', 'neg Rx', 'Zweierkomplement: −Rx → Rx'],
       ['000011xx', 'not Rx', 'Logische Negation: alle Bits von Rx umkehren → Rx'],
       ['0001xxyy', 'mov Rx, Ry', 'Wert von Rx nach Ry kopieren (Rx bleibt unverändert, Flags unverändert)'],
@@ -94,10 +94,6 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
         case 'r':
           d.text = d.label + ' R' + d.x;
           parts.push('x = ' + bits(d.x, 2) + ' → R' + d.x);
-          break;
-        case 'none':
-          d.text = d.label;
-          parts.push('nn = ' + bits(b & 3, 2) + ' (ohne Bedeutung)');
           break;
         case 'addr':
           d.text = d.label + ' ' + d.a;
@@ -1095,7 +1091,7 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
       'Nur ALU-Befehle ändern die Flags („mov“ kopiert nur). Zurzeit wertet nur „jmp_n“ ein Flag aus (N); O wird berechnet und angezeigt.'));
     det.appendChild(el('p', null,
       'Syntax: ein Befehl pro Zeile. Kommentare beginnen mit „#“ (bis zum Zeilenende) oder stehen zwischen /* und */ (auch über mehrere Zeilen). ' +
-      'Adressen und Zahlen schreibst du als Dezimalzahl (13), hexadezimal (0xD) oder binär (0b1101), ohne „#“. ' +
+      'Adressen und Zahlen schreibst du als Dezimalzahl (13), hexadezimal (0xD) oder binär (0b1101)' +
       'Sprungziele können auch Labels sein: „name:“ definiert eins, „jmp name“ springt dorthin. ' +
       '„.org n“ setzt die nächste Speicheradresse, „.byte wert, …“ legt Datenbytes ab.'));
     det.addEventListener('toggle', function () { self.trigger('resize'); });
