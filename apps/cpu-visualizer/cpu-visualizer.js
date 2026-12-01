@@ -95,6 +95,8 @@ H5P.CPUVisualizer = (function ($, EventDispatcher) {
           d.text = d.label + ' R' + d.x;
           parts.push('x = ' + bits(d.x, 2) + ' → R' + d.x);
           break;
+        case 'none':
+          break;
         case 'addr':
           d.text = d.label + ' ' + d.a;
           parts.push('Adresse = ' + bits(d.a, 4) + ' → ' + d.a);
